@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Pre-push hook: run all tests; abort the push on failure.
-# The pre-commit hook only runs the tests of the staged files.
+# Pre-push hook: run the tests that concern the files of the pushed commits;
+# abort the push on failure. A new branch, or a change to the test setup, runs all tests.
 # Activate once with:  git config core.hooksPath .githooks
 set -euo pipefail
 
@@ -20,13 +20,34 @@ if [ -z "$PYTHON_BIN" ]; then
     exit 1
 fi
 
-echo "Running all tests before push..."
+# Git passes "<local ref> <local sha> <remote ref> <remote sha>" per pushed ref
+ZERO=0000000000000000000000000000000000000000
+CHANGED=""
+ALL=0
+while read -r _ local_sha _ remote_sha; do
+    [ "$local_sha" = "$ZERO" ] && continue
+    if [ "$remote_sha" = "$ZERO" ] || ! git cat-file -e "$remote_sha" 2>/dev/null; then
+        ALL=1
+        continue
+    fi
+    CHANGED="$CHANGED $(git diff --name-only "$remote_sha" "$local_sha")"
+done
+if [ "$ALL" = 1 ]; then
+    echo "Running all tests before push..."
+    ARGS=()
+elif [ -z "${CHANGED// }" ]; then
+    exit 0
+else
+    echo "Running the tests of the pushed changes..."
+    # shellcheck disable=SC2206
+    ARGS=(--changed $CHANGED)
+fi
 LOG="$(mktemp -t cmdbsyncer_prepush.XXXXXX)"
 trap 'rm -f "$LOG"' EXIT
 # Git exports these to hooks. Tests that run git themselves would otherwise act on
 # this repository instead of their own temp repos.
 if ! env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX \
-        "$PYTHON_BIN" run_tests.py > "$LOG" 2>&1; then
+        "$PYTHON_BIN" run_tests.py "${ARGS[@]}" > "$LOG" 2>&1; then
     cat "$LOG"
     echo
     echo "Tests failed, push aborted."
