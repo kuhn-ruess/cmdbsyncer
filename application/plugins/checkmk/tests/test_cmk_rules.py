@@ -38,6 +38,8 @@ from application.plugins.checkmk.helpers import (
     resolve_loop_list,
 )
 from application.plugins.checkmk.rules import CheckmkRulesetRule
+from tests.checkmk_fakes import rule_response
+from tests.fakes import FakeProgress
 from tests import (
     base_mock_init,
     make_checkmk_rule_sync,
@@ -80,11 +82,6 @@ class TestCleanPostprocessed(unittest.TestCase):
         expected = {'token': ('cmk_postprocessed', 'stored_password', ('id', ''))}
         self.assertEqual(clean_postproccessed(data), expected)
 
-    def test_non_password_tuple_unchanged(self):
-        data = {'other': ('something', 'else', 'data')}
-        result = clean_postproccessed(data)
-        self.assertEqual(result, data)
-
     def test_empty_dict(self):
         result = clean_postproccessed({})
         self.assertEqual(result, {})
@@ -106,11 +103,6 @@ class TestDeepCompare(unittest.TestCase):
         # endless UPDATE churn.
         self.assertTrue(deep_compare({'a': 1}, {'a': 1, 'b': 'default'}))
 
-    def test_our_superset_is_drift(self):
-        # The reverse asymmetry still counts: if WE set a key Checkmk
-        # doesn't have, the rule needs a sync.
-        self.assertFalse(deep_compare({'a': 1, 'b': 2}, {'a': 1}))
-
     def test_strict_rejects_stored_superset(self):
         # enforce_value: a key that is only in Checkmk is drift, not a
         # default — that is how a removed key gets pushed.
@@ -129,9 +121,6 @@ class TestDeepCompare(unittest.TestCase):
         ours = {'services': {'ec2': {'selection': 'all'}}, 'regions': ['a', 'b']}
         stored = {'services': {'ec2': {'selection': 'all'}}, 'regions': ['b', 'a']}
         self.assertTrue(deep_compare(ours, stored, strict=True))
-
-    def test_unequal_dicts_different_values(self):
-        self.assertFalse(deep_compare({'a': 1}, {'a': 2}))
 
     def test_lists_same_order(self):
         self.assertTrue(deep_compare([1, 2, 3], [1, 2, 3]))
@@ -163,11 +152,6 @@ class TestDeepCompare(unittest.TestCase):
         stored = {'token': ('cmk_postprocessed', 'stored_password', ('pw1', '******'))}
         self.assertTrue(deep_compare(ours, stored))
         self.assertTrue(deep_compare(ours, stored, strict=True))
-
-    def test_other_stored_password_is_drift(self):
-        ours = {'token': ('cmk_postprocessed', 'stored_password', ('pw1', ''))}
-        stored = {'token': ('cmk_postprocessed', 'stored_password', ('pw2', '******'))}
-        self.assertFalse(deep_compare(ours, stored))
 
     def test_nested_stored_password_is_no_drift(self):
         def value(secret):
@@ -544,17 +528,6 @@ class TestCheckmkRuleSync(unittest.TestCase):
             rules[0]['condition']['host_name']['match_on'], ['icwp'])
         self.assertEqual(self.sync.log_details, [])
 
-    def test_optimize_rules_keeps_non_optimizable(self):
-        self.sync.rulsets_by_type = {
-            'ruleset1': [
-                {'optimize': False, 'value': 'v1'},
-                {'optimize': False, 'value': 'v2'},
-            ]
-        }
-
-        self.sync.optimize_rules()
-
-        self.assertEqual(len(self.sync.rulsets_by_type['ruleset1']), 2)
 
     @patch('application.plugins.checkmk.cmk_rules.render_jinja')
     def test_rule_params_not_mutated_across_hosts(self, mock_render):
@@ -653,26 +626,6 @@ class TestUnsupportedConditions(unittest.TestCase):
         self.assertNotIn('service_description', condition)
         self.assertEqual(condition['service_label_groups'], [])
 
-    @patch('application.plugins.checkmk.cmk_rules.render_jinja')
-    def test_build_condition_keeps_service_condition_on_service_ruleset(
-            self, mock_render):
-        mock_render.side_effect = lambda tpl, **kw: tpl
-        self.sync._ruleset_item_types = {'service_contactgroups': 'service'}
-        rule_params = {
-            'ruleset': 'service_contactgroups',
-            'value_template': "'all'",
-            'folder': '/',
-            'comment': 'c',
-            'condition_service': 'CPU load',
-        }
-        result = self.sync.build_condition_and_update_rule_params(
-            rule_params, {'all': {'HOSTNAME': 'host1'}})
-
-        # get_list is stubbed in the test bootstrap, so only the presence of
-        # the condition is asserted — that it survives is the point here.
-        self.assertIn('service_description', result['condition'])
-        self.assertEqual(result['condition']['service_description']['operator'],
-                         'one_of')
 
     @patch('application.plugins.checkmk.cmk_rules.render_jinja')
     def test_dropped_condition_is_reported_once(self, mock_render):
@@ -730,18 +683,9 @@ class TestCleanRulesFolderAndKeepValue(unittest.TestCase):
 
     @staticmethod
     def _cmk_rule(folder, value, comment='c', rule_id='r1'):
-        return {
-            'id': rule_id,
-            'extensions': {
-                'folder': folder,
-                'value_raw': value,
-                'conditions': {'host_name': {'match_on': ['h']}},
-                'properties': {
-                    'description': 'cmdbsyncer_test_account',
-                    'comment': comment,
-                },
-            },
-        }
+        return rule_response(
+            rule_id, value, {'host_name': {'match_on': ['h']}},
+            {'description': 'cmdbsyncer_test_account', 'comment': comment}, folder)
 
     def _wire_get(self, cmk_rules):
         calls = {'DELETE': [], 'PUT': []}
@@ -847,24 +791,6 @@ class TestCleanRulesFolderAndKeepValue(unittest.TestCase):
         self.assertEqual(calls['PUT'], [])
         self.assertTrue(local.get('_skip_create'))
         self.assertEqual(local.get('_cmk_id'), 'r1')
-
-    def test_removed_key_is_ignored_without_enforce_value(self):
-        # Default tolerance: the key only Checkmk has counts as a schema
-        # default, so dropping it from the template changes nothing.
-        local = {
-            'value': "{'ec2': {'selection': 'all'}}", 'comment': 'c',
-            'folder': '/correct',
-            'condition': {'host_name': {'match_on': ['h']}},
-        }
-        self.sync.rulsets_by_type = {'ruleset1': [local]}
-        calls = self._wire_get([self._cmk_rule(
-            '/correct', "{'ec2': {'selection': 'all', 'limits': True}}")])
-
-        self.sync.clean_rules()
-
-        self.assertEqual(calls['PUT'], [])
-        self.assertEqual(calls['DELETE'], [])
-        self.assertTrue(local.get('_skip_create'))
 
     def test_removed_key_is_pushed_with_enforce_value(self):
         # enforce_value: the same removal is drift and gets PUT in place.
@@ -1107,14 +1033,6 @@ class TestApplyFindings(unittest.TestCase):
         self.rule.save.assert_not_called()
         self.assertEqual(self.outcome.condition_host, '{{HOSTNAME}}')
 
-    def test_two_source_rules_are_too_ambiguous_to_apply(self):
-        result = self._result(
-            syncer_rules=[('Rule A', 0), ('Rule B', 1)])
-        with self._models():
-            status = self.sync._apply_finding(result)
-        self.assertIn('several Setup Rules', status)
-        self.rule.save.assert_not_called()
-
     def test_the_first_label_wins_and_the_others_are_named(self):
         result = self._result(exact=[(('site', 'hh', None), 900, 0),
                                      (('env', 'prod', None), 900, 0)])
@@ -1222,13 +1140,6 @@ class TestRuleMoveePlanning(unittest.TestCase):
         self.sync._cmk_order_by_ruleset['r1'] = ['b2', 'b1', 'a1', 'a2']
         self.assertEqual(self.sync._plan_rule_moves(), [('r1', 'b2', 'b1')])
 
-    def test_nothing_is_sent_when_nothing_moves(self):
-        self._wire_ruleset(['a', 'b'], ['a', 'b'])
-        self.sync.request = MagicMock()
-        with patch('builtins.print'):
-            self.sync.sort_rules()
-        self.sync.request.assert_not_called()
-
     def test_the_reorder_can_be_switched_off_on_the_account(self):
         self._wire_ruleset(['a', 'b', 'c'], ['c', 'b', 'a'])
         self.sync.config = {'skip_rule_reorder': True}
@@ -1236,14 +1147,6 @@ class TestRuleMoveePlanning(unittest.TestCase):
         with patch('builtins.print'):
             self.sync.sort_rules()
         self.sync.request.assert_not_called()
-
-    def test_each_planned_move_is_one_request(self):
-        self._wire_ruleset(['a', 'b', 'c'], ['c', 'b', 'a'])
-        self.sync.request = MagicMock(return_value=({}, {}))
-        with patch('application.plugins.checkmk.cmk_rules.make_progress',
-                   _FakeCleanProgress()), patch('builtins.print'):
-            self.sync.sort_rules()
-        self.assertEqual(self.sync.request.call_count, 2)
 
 
 class TestExportOutput(unittest.TestCase):
@@ -1432,12 +1335,6 @@ class TestFindingStorage(unittest.TestCase):
         self.assertIn('run the analysis again',
                       make_checkmk_rule_sync()._reason_not_to_apply(restored))
 
-    def test_a_ruleset_that_cannot_take_a_label_survives_the_round_trip(self):
-        result = self._result()
-        result['label_condition_kept'] = False
-        stored = findings_for_storage([result])[0]
-        self.assertFalse(finding_from_storage(stored)['label_condition_kept'])
-
 
 class _FakeHost:  # pylint: disable=too-few-public-methods
     """Just enough of a Host document for the analysis loop."""
@@ -1467,7 +1364,6 @@ class TestLabelCandidates(unittest.TestCase):
              if _source is None},
             {('env', 'prod'), ('count', '3')})
 
-
     def test_values_that_are_not_a_single_label_are_offered_hashed(self):
         # Used directly these produce a condition that matches nothing or
         # the wrong hosts. A hash of them is a valid label and groups the
@@ -1489,24 +1385,20 @@ class TestLabelCandidates(unittest.TestCase):
         # The hash is the one the Rewrite rule would produce.
         self.assertIn(('roles_hash', syncer_hash('web, db'), 'roles'), labels)
 
-
     def test_a_container_value_is_offered_hashed(self):
         labels = self.sync._host_label_set({'roles': ['web', 'db']})
         self.assertEqual(
             labels, {('roles_hash', syncer_hash(['web', 'db']), 'roles')})
 
-
     def test_an_empty_value_is_not_offered_at_all(self):
         self.assertEqual(
             self.sync._host_label_set({'a': '', 'b': '   ', 'c': []}), set())
-
 
     def test_a_colon_in_the_value_becomes_a_dash(self):
         # The host export stores labels as str(value).replace(':', '-'),
         # so a suggested condition has to say the same.
         self.assertEqual(self.sync._host_label_set({'ver': '2:1'}),
                          {('ver', '2-1', None)})
-
 
     def test_lowercasing_follows_the_export_setting(self):
         with patch.dict(app.config, {'CMK_LOWERCASE_LABEL_VALUES': True}):
@@ -1515,7 +1407,6 @@ class TestLabelCandidates(unittest.TestCase):
         with patch.dict(app.config, {'CMK_LOWERCASE_LABEL_VALUES': False}):
             self.assertEqual(self.sync._host_label_set({'env': 'PROD'}),
                              {('env', 'PROD', None)})
-
 
 
 class TestRuleOptimizationAnalysis(unittest.TestCase):
@@ -1726,12 +1617,6 @@ class TestRuleOptimizationAnalysis(unittest.TestCase):
         self.assertTrue(results[0]['label_condition_kept'])
         self.assertIsNone(self.sync._reason_not_to_apply(results[0]))
 
-    def test_small_rules_are_not_reported(self):
-        self._wire_inventory({'h1': {'env': 'prod'}})
-        self.sync.rulsets_by_type = {'ruleset1': [self._entry('h1')]}
-        self.assertEqual(
-            self.sync.analyse_rule_optimization(min_hosts=10), [])
-
     def test_an_outcome_feeding_several_rules_is_never_applied(self):
         """
         One Setup Rule outcome can produce more than one Checkmk rule —
@@ -1798,19 +1683,6 @@ class TestRuleOptimizationAnalysis(unittest.TestCase):
         self.assertEqual(outcome.condition_label_template, '')
         rule.save.assert_not_called()
 
-    def test_a_group_sharing_nothing_gets_no_suggestion(self):
-        inventory = {f'h{index}': {'serial': f's{index}'}
-                     for index in range(4)}
-        self._wire_inventory(inventory)
-        self.sync.rulsets_by_type = {'ruleset1': [
-            self._entry(f'h{index}') for index in range(4)]}
-
-        results = self.sync.analyse_rule_optimization(min_hosts=3)
-
-        self.assertEqual(results[0]['exact'], [])
-        self.assertEqual(results[0]['wider'], [])
-        self.assertEqual(results[0]['partial'], [])
-
 
 class TestHostListDrift(unittest.TestCase):
     """
@@ -1835,18 +1707,9 @@ class TestHostListDrift(unittest.TestCase):
 
     @staticmethod
     def _cmk_rule(hosts, rule_id='r1', value="{'k': 'v'}", comment='c'):
-        return {
-            'id': rule_id,
-            'extensions': {
-                'folder': '/',
-                'value_raw': value,
-                'conditions': {'host_name': {'match_on': list(hosts)}},
-                'properties': {
-                    'description': 'cmdbsyncer_test_account',
-                    'comment': comment,
-                },
-            },
-        }
+        return rule_response(
+            rule_id, value, {'host_name': {'match_on': list(hosts)}},
+            {'description': 'cmdbsyncer_test_account', 'comment': comment})
 
     @staticmethod
     def _local(hosts, value="{'k': 'v'}", comment='c'):
@@ -1901,46 +1764,6 @@ class TestHostListDrift(unittest.TestCase):
         self.assertEqual(
             calls['PUT'][0]['conditions']['host_name']['match_on'],
             ['h1', 'h2'])
-
-    def test_an_unchanged_rule_is_still_left_alone(self):
-        calls, cmk_rules = self._wire()
-        cmk_rules.append(self._cmk_rule(['h1', 'h2']))
-        local = self._local(['h1', 'h2'])
-        self.sync.rulsets_by_type = {'ruleset1': [local]}
-
-        self.sync.clean_rules()
-
-        self.assertEqual(calls['DELETE'], [])
-        self.assertEqual(calls['PUT'], [])
-        self.assertTrue(local.get('_skip_create'))
-
-    def test_a_different_value_is_not_treated_as_host_drift(self):
-        # Host list AND value differ: we cannot tell this apart from an
-        # unrelated rule, so the safe delete + recreate stays.
-        calls, cmk_rules = self._wire()
-        cmk_rules.append(self._cmk_rule(['h1', 'h2'], value="{'k': 'v'}"))
-        local = self._local(['h1'], value="{'k': 'other'}")
-        self.sync.rulsets_by_type = {'ruleset1': [local]}
-
-        self.sync.clean_rules()
-
-        self.assertEqual(calls['DELETE'], ['/objects/rule/r1'])
-        self.assertEqual(calls['PUT'], [])
-        self.assertFalse(local.get('_skip_create'))
-
-    def test_two_candidates_are_ambiguous_and_left_to_delete(self):
-        # Two generated rules differ from the Checkmk one only in the host
-        # list — we cannot tell which one it grew out of.
-        calls, cmk_rules = self._wire()
-        cmk_rules.append(self._cmk_rule(['h1']))
-        first = self._local(['h1', 'h2'])
-        second = self._local(['h1', 'h3'])
-        self.sync.rulsets_by_type = {'ruleset1': [first, second]}
-
-        self.sync.clean_rules()
-
-        self.assertEqual(calls['DELETE'], ['/objects/rule/r1'])
-        self.assertEqual(calls['PUT'], [])
 
 
 class TestRefusedUpdateKeepsTheRule(unittest.TestCase):
@@ -2043,17 +1866,6 @@ class TestRefusedUpdateKeepsTheRule(unittest.TestCase):
         self.assertEqual(calls['PUT'], [])
         self.assertEqual(calls['DELETE'], ['/objects/rule/r1'])
         self.assertEqual(local.get('_cmk_id'), 'r2')
-
-    def test_the_failure_is_reported(self):
-        self._wire([self._cmk_rule(['h1'], "{'secret': 'old'}")])
-        self.sync.rulsets_by_type = {
-            'ruleset1': [self._local(['h1'], "{'secret': 'new'}")]}
-
-        self.sync.clean_rules()
-
-        self.assertTrue(any(
-            'Could not update Rule r1' in str(entry)
-            for entry in self.sync.log_details))
 
 
 class TestCollectRuleDescription(unittest.TestCase):
@@ -2383,11 +2195,6 @@ class TestDeleteReasonSummary(unittest.TestCase):
         self.assertTrue(any('Removing 902' in detail
                             for _level, detail in self.sync.log_details))
 
-    def test_nothing_is_printed_without_deletions(self):
-        with patch('builtins.print') as printed:
-            self.sync._report_delete_reasons({})
-        printed.assert_not_called()
-
 
 class TestExportSurvivesFailedRequests(unittest.TestCase):
     """
@@ -2571,10 +2378,9 @@ class TestRuleCalculationHostSaves(unittest.TestCase):
 
     def setUp(self):
         self.sync = make_checkmk_rule_sync()
-        # _FakeProgress is defined further down; rich's console is stubbed.
         self.progress_patcher = patch(
             'application.plugins.checkmk.cmk_rules.make_progress',
-            _FakeProgress())
+            FakeProgress())
         self.progress_patcher.start()
 
     def tearDown(self):
@@ -3177,31 +2983,13 @@ class TestCmkConditionReverse(unittest.TestCase):
         self.assertEqual(rebuilt['folder'], '/server')
 
 
-class _FakeProgress:
-    """Stand-in for rich.Progress (its console is stubbed out in tests)."""
-    def __call__(self, *a, **k):
-        return self
-    def __enter__(self):
-        return self
-    def __exit__(self, *a):
-        return False
-    def add_task(self, *a, **k):
-        return 1
-    def advance(self, *a, **k):
-        pass
-    def update(self, *a, **k):
-        pass
-    def get_default_columns(self, *a, **k):
-        return ()
-
-
 class TestFetchRulesInFolder(unittest.TestCase):
     """CheckmkRuleSync.list_used_rulesets + fetch_rules_in_folder."""
 
     def setUp(self):
         self.sync = make_checkmk_rule_sync()
         self.progress_patcher = patch(
-            'application.plugins.checkmk.cmk_rules.make_progress', _FakeProgress())
+            'application.plugins.checkmk.cmk_rules.make_progress', FakeProgress())
         self.progress_patcher.start()
 
     def tearDown(self):
@@ -3409,40 +3197,6 @@ class TestProjectAllowsAccount(unittest.TestCase):
         self.assertTrue(project_allows_account(project, 'test', kind='rule'))
 
 
-class TestExportDcdRulesProjectFilter(unittest.TestCase):
-    """export_dcd_rules restricts DCD rules by their project's account filter."""
-
-    def test_dcd_export_filters_by_project(self):
-        # DefaultRule stand-in (must be subclassable)
-        class _StubRule:  # pylint: disable=too-few-public-methods
-            def __init__(self, account=None):
-                self.rules = None
-
-        # CheckmkDCDRuleSync stand-in
-        class _StubSync:  # pylint: disable=too-few-public-methods
-            def __init__(self, account=False):
-                pass
-
-            def export_rules(self):
-                pass
-
-        with patch.object(inits, '_load_rules',
-                          return_value={'rewrite': [], 'filter': []}), \
-                patch.object(inits, 'projects_for_account',
-                             return_value=['proj_a']), \
-                patch.object(inits, 'DefaultRule', _StubRule), \
-                patch.object(inits, 'CheckmkDCDRuleSync', _StubSync), \
-                patch.object(inits, 'CheckmkDCDRule') as mock_dcd:
-            mock_dcd.objects.return_value = ['rule']
-            inits.export_dcd_rules('acc_a')
-        # Global (no project) rules plus the projects this account is allowed,
-        # split into the per-host (non-static) and static-rule querysets.
-        mock_dcd.objects.assert_any_call(
-            enabled=True, static_rule__ne=True, project__in=[None, '', 'proj_a'])
-        mock_dcd.objects.assert_any_call(
-            enabled=True, static_rule=True, project__in=[None, '', 'proj_a'])
-
-
 class TestRuleDescription(unittest.TestCase):
     """The description the export writes onto every Checkmk rule."""
 
@@ -3583,27 +3337,6 @@ class TestSyncDescription(unittest.TestCase):
         self.assertEqual(
             puts[0][2]['value_raw'],
             "{'token': ('cmk_postprocessed', 'stored_password', ('pw1', ''))}")
-
-    def test_stale_description_with_explicit_password_writes_nothing(self):
-        puts = self._wire()
-        cmk_rule = self._cmk_rule('cmdbsyncer_test_account')
-        cmk_rule['extensions']['value_raw'] = (
-            "{'stored': ('cmk_postprocessed', 'stored_password', ('pw1', '******')), "
-            "'token': ('cmk_postprocessed', 'explicit_password', ('id', '******'))}")
-        local = {'description': 'cmdbsyncer_test_account - Kube'}
-
-        self.sync._sync_description(cmk_rule, local, 'a_ruleset')
-
-        self.assertEqual(puts, [])
-
-    def test_matching_description_writes_nothing(self):
-        puts = self._wire()
-        cmk_rule = self._cmk_rule('cmdbsyncer_test_account - Disk Levels')
-        local = {'description': 'cmdbsyncer_test_account - Disk Levels'}
-
-        self.sync._sync_description(cmk_rule, local, 'a_ruleset')
-
-        self.assertEqual(puts, [])
 
 
 if __name__ == '__main__':

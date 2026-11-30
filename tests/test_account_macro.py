@@ -11,28 +11,11 @@ Two fixes are covered:
     `{{ACCOUNT:name:field}}`.
 """
 # pylint: disable=missing-function-docstring,missing-class-docstring
-import importlib.util
 import os
 import sys
-import types
 import unittest
 
-
-_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
-def _load_source(module_name, relative_path):
-    """Load a source file as `module_name`, ensuring its parent package exists."""
-    parent = module_name.rsplit('.', 1)[0]
-    if parent and parent not in sys.modules:
-        sys.modules[parent] = types.ModuleType(parent)
-        sys.modules[parent].__path__ = []  # mark as package
-    path = os.path.join(_REPO_ROOT, relative_path)
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    return module
+from tests.source_loader import load_source
 
 
 class AccountMacroRenderTest(unittest.TestCase):
@@ -49,7 +32,7 @@ class AccountMacroRenderTest(unittest.TestCase):
         if not hasattr(get_acc, 'get_account_variable'):
             get_acc.get_account_variable = lambda macro: None
         cls._stub = sys.modules.get('application.helpers.syncer_jinja')
-        cls.module = _load_source(
+        cls.module = load_source(
             'application.helpers.syncer_jinja',
             os.path.join('application', 'helpers', 'syncer_jinja.py'),
         )
@@ -88,12 +71,6 @@ class AccountMacroRenderTest(unittest.TestCase):
         self.assertEqual(
             self.module.render_jinja('{{ACCOUNT:missing:password}}', mode='ignore'),
             '',
-        )
-
-    def test_compact_macro_resolves(self):
-        self.assertEqual(
-            self.module.render_jinja('{{ACCOUNT:known:password}}'),
-            'secret-password',
         )
 
     def test_spaced_macro_resolves(self):

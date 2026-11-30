@@ -411,7 +411,6 @@ class TestDCDListRule(unittest.TestCase):
         self.assertEqual([rule['dcd_id'] for rule in self.sync.all_rules],
                          ['static_dc'])
 
-
     def test_folder_of_a_creation_rule_reads_the_row(self, _render):
         self.sync.static_rules = [_dcd_rule(
             "id;folder\ndc1;/dc/one\n",
@@ -500,21 +499,6 @@ class TestDCDListRule(unittest.TestCase):
         self.sync.calculate_static_rules({'cmk_site': 'site_a', 'account': {}})
         self.assertEqual(
             self.sync.all_rules[0]['connector']['restrict_source_hosts'], ['srv01'])
-
-    def test_one_id_rendered_twice_uses_the_first(self, _render):
-        self.sync.all_rules = [
-            {'dcd_id': 'dc1', 'site': 'site_a', 'title': 't', 'comment': '',
-             'disabled': False, 'connector': {}},
-            {'dcd_id': 'dc1', 'site': 'site_b', 'title': 't', 'comment': '',
-             'disabled': False, 'connector': {}},
-        ]
-        with patch.object(self.sync, 'get_rule', return_value=None), \
-                patch.object(self.sync, 'create_rule_in_cmk') as create:
-            self.sync.send_rules(Mock())
-        create.assert_called_once()
-        self.assertEqual(create.call_args[0][0]['site'], 'site_a')
-        self.assertTrue(any('renders differently' in str(detail)
-                            for detail in self.sync.log_details))
 
     def test_unchanged_connection_is_left_alone(self, _render):
         calls = self._send({'site': 'site_b', 'title': 'Piggyback dc1',

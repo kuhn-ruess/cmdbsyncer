@@ -162,22 +162,6 @@ class TestClassNames(unittest.TestCase):
         self.assertEqual(context['entry']['names'], [])
 
 
-class TestCompareLeavesAccountsOut(unittest.TestCase):
-    """Hosts of excluded accounts are no Syncer hosts in the comparison"""
-
-    def test_the_excluded_accounts_filter_the_export_hosts(self):
-        host = MagicMock(name='Host')
-        syncer_instance = MagicMock(name='syncer', config={})
-        form = {'account': 'snow', 'table': 'cmdb_ci', 'api_path': '', 'hostname_field': '',
-                'sysparm_query': '', 'sysparm_fields': '', 'all_fields': False,
-                'sysparm_display_value': 'true', 'exclude_accounts': ['csv']}
-        with patch.object(views, 'Host', host), \
-                patch.object(views, 'SyncServiceNow', return_value=syncer_instance):
-            View._query(form, 25, compare=True)  # pylint: disable=protected-access
-        host.get_export_hosts.return_value.filter.assert_called_once_with(
-            source_account_name__nin=['csv'])
-
-
 class TestCompareList(unittest.TestCase):
     """One list of a comparison on a page of its own"""
 

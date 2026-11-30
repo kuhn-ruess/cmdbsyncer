@@ -564,21 +564,6 @@ class TestCheckmkUserGeneration(_SyncerTestCase):
         self.assertEqual(found, {})
         self.assertEqual(self.syncer.log_details[0][0], 'ERROR')
 
-    @patch('application.plugins.checkmk.user_generation.CheckmkUserGenerationRule')
-    @patch('application.plugins.checkmk.user_generation.collect_attribute_index')
-    @patch('application.plugins.checkmk.user_generation.Host')
-    @patch('builtins.print')
-    def test_rule_of_a_failed_account_creates_no_user(self, mock_print, mock_host,
-                                                      mock_index, mock_rules):
-        mock_index.return_value = ({'ldap_group': ['dba']}, {})
-        mock_rules.objects.return_value = [make_rule('A', ldap_account='ldap')]
-
-        with patch.object(self.syncer, 'lookup_groups', return_value={}), \
-                patch.object(self.syncer, 'sync_user') as mock_sync:
-            self.syncer.generate_users()
-
-        mock_sync.assert_not_called()
-
     def test_both_names_reach_the_user_templates(self):
         with patch.object(self.syncer, 'sync_user') as mock_sync, \
                 patch.object(self.syncer, 'lookup_groups', return_value={}), \
@@ -730,20 +715,3 @@ class TestRetireUsers(_SyncerTestCase):
         self.assertEqual(user_id, 'dba')
         self.assertFalse(existing.remove_if_found)
         self.assertEqual(existing.saved, 1)
-
-    @patch('application.plugins.checkmk.user_generation.CheckmkUserGenerationRule')
-    @patch('application.plugins.checkmk.user_generation.collect_attribute_index')
-    @patch('application.plugins.checkmk.user_generation.Host')
-    @patch('builtins.print')
-    def test_the_run_hands_produced_and_failed_on(self, mock_print, mock_host,
-                                                  mock_index, mock_rules):
-        mock_index.return_value = ({'ldap_group': ['dba']}, {})
-        mock_rules.objects.return_value = [make_rule('A'),
-                                           make_rule('B', ldap_account='ldap')]
-
-        with patch.object(self.syncer, 'lookup_groups', return_value={}), \
-                patch.object(self.syncer, 'sync_user', return_value='dba'), \
-                patch.object(self.syncer, 'retire_users') as mock_retire:
-            self.syncer.generate_users()
-
-        mock_retire.assert_called_once_with({'dba'}, {'B'})

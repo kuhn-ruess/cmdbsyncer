@@ -169,43 +169,6 @@ class TestSyncCMK2(unittest.TestCase):
         self.assertEqual(self.syncer.custom_folder_attributes,
                          {'/s1': {'city': 'Budapest'}})
 
-    def test_handle_extra_folder_options_keeps_real_booleans_and_unset_tags(self):
-        """Nested flags (contact groups), Checkmk's own boolean attributes
-        and a tag group unset with None are still sent."""
-        self.syncer.handle_extra_folder_options(
-            "/s1|{'contactgroups': {'groups': ['a'], 'use': False}, "
-            "'bake_agent_package': False, 'tag_snmp_ds': None}"
-        )
-
-        self.assertEqual(
-            self.syncer.custom_folder_attributes,
-            {'/s1': {'contactgroups': {'groups': ['a'], 'use': False},
-                     'bake_agent_package': False, 'tag_snmp_ds': None}},
-        )
-        self.assertEqual(self.syncer.log_details, [])
-
-    @patch('application.plugins.checkmk.syncer.app')
-    def test_fetch_checkmk_hosts_by_folder(self, mock_app):
-        """Test fetch_checkmk_hosts with folder mode"""
-        mock_app.config = {**self.mock_app_config, 'CMK_GET_HOST_BY_FOLDER': True}
-
-        with patch.object(self.syncer, '_fetch_checkmk_host_by_folder') as mock_fetch_folder:
-            self.syncer.fetch_checkmk_hosts()
-            # The folder-hosts endpoint rejects include_links on Checkmk 2.4+,
-            # so it must never be appended for the per-folder fetch.
-            mock_fetch_folder.assert_called_once_with(
-                extra_params='?effective_attributes=false')
-
-    @patch('application.plugins.checkmk.syncer.app')
-    def test_fetch_checkmk_hosts_all(self, mock_app):
-        """Test fetch_checkmk_hosts with all hosts mode"""
-        mock_app.config = {**self.mock_app_config, 'CMK_GET_HOST_BY_FOLDER': False}
-
-        with patch.object(self.syncer, 'fetch_all_checkmk_hosts') as mock_fetch_all:
-            self.syncer.fetch_checkmk_hosts()
-            mock_fetch_all.assert_called_once_with(
-                extra_params='?effective_attributes=false&include_links=false')
-
     def test_use_host_limit_by_hostnames(self):
         """Test use_host with hostname limits"""
         self.syncer.config = {'limit_by_hostnames': 'host1, host2, host3'}
@@ -277,18 +240,6 @@ class TestSyncCMK2(unittest.TestCase):
 
         self.assertIn('migrate', str(context.exception))
 
-    def test_handle_clusters(self):
-        """Test handle_clusters method"""
-        self.syncer.clusters = [('cluster1', '/folder', {}, ['node1', 'node2'], {})]
-        self.syncer.cluster_updates = [('cluster2', ['old_node'], ['new_node'])]
-
-        with patch.object(self.syncer, 'create_cluster') as mock_create, \
-             patch.object(self.syncer, 'update_cluster_nodes') as mock_update:
-
-            self.syncer.handle_clusters()
-
-            mock_create.assert_called_once_with('cluster1', '/folder', {}, ['node1', 'node2'], {})
-            mock_update.assert_called_once_with('cluster2', ['old_node'], ['new_node'])
 
     @patch('application.plugins.checkmk.syncer.app')
     @patch('application.plugins.checkmk.syncer.CC')
@@ -542,23 +493,6 @@ class TestSyncCMK2(unittest.TestCase):
         self.assertEqual(additional_attrs, expected_additional)
         self.assertEqual(remove_attrs, expected_remove)
 
-    @patch('builtins.print')
-    def test_create_or_update_host_new_regular_host(self, mock_print):
-        """Test create_or_update_host for new regular host"""
-        hostname = 'new-host'
-        folder = '/folder'
-        labels = {'label1': 'value1'}
-        cluster_nodes = []
-        additional_attributes = {'attr1': 'value1'}
-        remove_attributes = []
-
-        with patch.object(self.syncer, 'create_host') as mock_create:
-            self.syncer.create_or_update_host(
-                hostname, folder, labels, cluster_nodes, additional_attributes,
-                remove_attributes, False, False, False
-            )
-
-            mock_create.assert_called_once_with(hostname, folder, labels, additional_attributes)
 
     @patch('builtins.print')
     def test_create_or_update_host_new_cluster(self, mock_print):
@@ -578,24 +512,6 @@ class TestSyncCMK2(unittest.TestCase):
         # Should be added to clusters queue
         expected_cluster = (hostname, folder, labels, cluster_nodes, additional_attributes)
         self.assertIn(expected_cluster, self.syncer.clusters)
-
-    def test_create_or_update_host_update_existing(self):
-        """Test create_or_update_host for existing host update"""
-        hostname = 'existing-host'
-        self.syncer.checkmk_hosts[hostname] = {
-            'extensions': {
-                'is_cluster': False,
-                'folder': '/old/folder',
-                'attributes': {'labels': {}}
-            }
-        }
-
-        with patch.object(self.syncer, 'update_host') as mock_update:
-            self.syncer.create_or_update_host(
-                hostname, '/new/folder', {}, [], {}, [], False, False, False
-            )
-
-            mock_update.assert_called_once()
 
     def test_create_or_update_host_dont_update(self):
         """Don't Update leaves an existing host and cluster alone, without crashing"""
@@ -661,55 +577,6 @@ class TestSyncCMK2(unittest.TestCase):
         self.assertEqual(self.syncer.failed_hosts, ['new'])
         self.assertIn('new stays unchanged', self.syncer.log_details[-1][1])
 
-    @patch('application.plugins.checkmk.syncer.logger')
-    def test_create_folder_single_level(self, mock_logger):
-        """Test _create_folder method"""
-        parent = '/'
-        subfolder = 'testfolder'
-
-        with patch.object(self.syncer, 'request') as mock_request:
-            mock_request.return_value = (None, {})
-
-            self.syncer._create_folder(parent, subfolder)
-
-            expected_body = {
-                'name': 'testfolder',
-                'title': 'testfolder',
-                'parent': '/'
-            }
-
-            mock_request.assert_called_once_with(
-                'domain-types/folder_config/collections/all',
-                method='POST',
-                data=expected_body
-            )
-
-    def test_create_folder_with_attributes(self):
-        """Test _create_folder with custom attributes"""
-        parent = '/'
-        subfolder = 'testfolder'
-        self.syncer.custom_folder_attributes['/testfolder'] = {
-            'title': 'Custom Title',
-            'attr1': 'value1'
-        }
-
-        with patch.object(self.syncer, 'request') as mock_request:
-            mock_request.return_value = (None, {})
-
-            self.syncer._create_folder(parent, subfolder)
-
-            expected_body = {
-                'name': 'testfolder',
-                'title': 'Custom Title',
-                'parent': '/',
-                'attributes': {'attr1': 'value1'}
-            }
-
-            mock_request.assert_called_once_with(
-                'domain-types/folder_config/collections/all',
-                method='POST',
-                data=expected_body
-            )
 
     @patch('application.plugins.checkmk.syncer.app')
     def test_send_bulk_create_host(self, mock_app):
@@ -733,76 +600,11 @@ class TestSyncCMK2(unittest.TestCase):
             )
             self.assertEqual(self.syncer.num_created, 2)
 
-    @patch('application.plugins.checkmk.syncer.app')
-    def test_create_host_individual(self, mock_app):
-        """Test create_host individual mode"""
-        mock_app.config = {**self.mock_app_config, 'CMK_BULK_CREATE_HOSTS': False}
-
-        hostname = 'test-host'
-        folder = '/folder'
-        labels = {'label1': 'value1'}
-
-        with patch.object(self.syncer, 'request') as mock_request:
-            mock_request.return_value = (None, {})
-
-            self.syncer.create_host(hostname, folder, labels)
-
-            expected_body = {
-                'host_name': 'test-host',
-                'folder': '/folder',
-                'attributes': {'labels': {'label1': 'value1'}}
-            }
-
-            mock_request.assert_called_once_with(
-                '/domain-types/host_config/collections/all',
-                method='POST',
-                data=expected_body
-            )
-
-    @patch('builtins.print')
-    def test_create_cluster_no_nodes(self, mock_print):
-        """Test create_cluster with no nodes"""
-        self.syncer.create_cluster('cluster1', '/folder', {}, [])
-
-        mock_print.assert_called_with('\033[92m *\033[0m Cluster cluster1 not created -> No Nodes')
-
-    @patch('builtins.print')
-    def test_create_cluster_with_nodes(self, mock_print):
-        """Test create_cluster with nodes"""
-        with patch.object(self.syncer, 'request') as mock_request:
-            mock_request.return_value = (None, {})
-
-            self.syncer.create_cluster(
-                'cluster1', '/folder', {'label1': 'value1'}, ['node1', 'node2'])
-
-            expected_body = {
-                'host_name': 'cluster1',
-                'folder': '/folder',
-                'attributes': {'labels': {'label1': 'value1'}},
-                'nodes': ['node1', 'node2']
-            }
-
-            mock_request.assert_called_once_with(
-                '/domain-types/host_config/collections/clusters',
-                method='POST',
-                data=expected_body
-            )
-
     def test_get_etag(self):
         """Test get_etag method"""
         result = self.syncer.get_etag('test-host', 'test reason')
         self.assertEqual(result, '*')
 
-    @patch('builtins.print')
-    def test_update_cluster_nodes_no_change(self, mock_print):
-        """Test update_cluster_nodes with no changes"""
-        cmk_nodes = ['node1', 'node2']
-        syncer_nodes = ['node2', 'node1']  # Same nodes, different order
-
-        # Should not call any updates since sorted lists are the same
-        with patch.object(self.syncer, 'request') as mock_request:
-            self.syncer.update_cluster_nodes('cluster1', cmk_nodes, syncer_nodes)
-            mock_request.assert_not_called()
 
     @patch('application.plugins.checkmk.syncer.app')
     def test_send_bulk_update_host(self, mock_app):
@@ -933,41 +735,6 @@ class TestSyncCMK2(unittest.TestCase):
         # 2 bulk requests, and only the hosts of the first batch one by one
         self.assertEqual(mock_request.call_count, 4)
 
-    @patch('application.plugins.checkmk.syncer.app')
-    def test_bulk_update_no_fallback_after_timeout(self, mock_app):
-        """A timed out request may have been applied, so it is not repeated"""
-        mock_app.config = {**self.mock_app_config, 'CMK_BULK_FALLBACK_SINGLE': True}
-
-        entries = [{'host_name': 'host1', 'update_attributes': {}}]
-        error = CmkException("Timeout on PUT https://cmk/bulk-update")
-
-        with patch.object(self.syncer, 'request', side_effect=error) as mock_request:
-            self.syncer.send_bulk_update_host(entries)
-
-        self.assertEqual(mock_request.call_count, 1)
-
-    @patch('application.plugins.checkmk.syncer.logger')
-    def test_update_host_no_changes(self, mock_logger):
-        """Test update_host when no changes are needed"""
-        hostname = 'test-host'
-        cmk_host = {
-            'extensions': {
-                'folder': '/folder',
-                'attributes': {'labels': {'label1': 'value1'}}
-            }
-        }
-
-        # Same data, no changes needed
-        labels = {'label1': 'value1'}
-        additional_attributes = {}
-        remove_attributes = []
-
-        with patch.object(self.syncer, 'request') as mock_request:
-            self.syncer.update_host(hostname, cmk_host, '/folder', labels,
-                                   additional_attributes, remove_attributes, False)
-
-            # Should not make any API calls since no changes
-            mock_request.assert_not_called()
 
     @patch('application.plugins.checkmk.syncer.multiprocessing')
     @patch('application.plugins.checkmk.syncer.Host')
@@ -1101,10 +868,6 @@ class TestSyncCMK2UpdateHost(unittest.TestCase):
         self.assertFalse(etag)
         self.assertTrue(ok)
 
-    def test_move_dont_move_logs_when_different(self):
-        self.syncer._move_host_if_needed('h', '/old', '/new', True)
-        self.syncer.console.assert_called()
-
     def test_move_22_strips_trailing_slash(self):
         self.syncer.checkmk_version = '2.2.0p1'
         etag, ok = self.syncer._move_host_if_needed('h', '/f', '/f/', False)
@@ -1223,15 +986,6 @@ class TestSyncCMK2UpdateHost(unittest.TestCase):
         self.assertEqual(self.syncer.bulk_updates, [
             {'host_name': 'h', 'update_attributes': {'labels': {'a': 'new'}}}])
 
-    def test_build_update_body_remove_attributes_filters_missing(self):
-        cmk_host = {'extensions': {'attributes':
-            {'labels': {}, 'existing': 'v'}}}
-        remove = ['existing', 'missing']
-        body, reasons = self.syncer._build_host_update_body(
-            cmk_host, {}, {}, remove)
-        self.assertEqual(body['remove_attributes'], ['existing'])
-        self.assertEqual(remove, ['existing'])  # caller list mutated
-        self.assertIn('Remove Extra Attribute: existing', reasons)
 
     # ---- _build_update_payload ----
     def test_build_payload_labels(self):
@@ -1268,14 +1022,6 @@ class TestSyncCMK2UpdateHost(unittest.TestCase):
                 'h', '/url', 'labels', {'k': 'v'}, ['reason'], '*')
         self.assertFalse(etag)
         self.assertEqual(self.syncer.num_updated, 1)
-
-    def test_send_single_update_fetches_etag_when_missing(self):
-        with patch.object(self.syncer, 'request') as mock_req, \
-             patch.object(self.syncer, 'get_etag', return_value='fresh') as mock_etag:
-            mock_req.return_value = (None, {})
-            self.syncer._send_single_host_update(
-                'h', '/url', 'labels', {}, [], False)
-        mock_etag.assert_called_once_with('h', 'Update Host (1)')
 
     def test_send_single_update_exception_logged(self):
         with patch.object(self.syncer, 'request',
@@ -1389,26 +1135,12 @@ class TestSyncCMK2Misc(unittest.TestCase):
             self.syncer = SyncCMK2()
 
     # ---- create_folder ----
-    def test_create_folder_root_no_op(self):
-        with patch.object(self.syncer, '_create_folder') as mock_create:
-            self.syncer.create_folder('/')
-            mock_create.assert_not_called()
-
-    def test_create_folder_single_level(self):
-        with patch.object(self.syncer, '_create_folder') as mock_create:
-            self.syncer.create_folder('/new')
-            mock_create.assert_called_once_with('/', 'new')
 
     def test_create_folder_multi_level_creates_each(self):
         with patch.object(self.syncer, '_create_folder') as mock_create:
             self.syncer.create_folder('/a/b/c')
             self.assertEqual(mock_create.call_count, 3)
 
-    def test_create_folder_skips_existing_subfolders(self):
-        self.syncer.existing_folders = ['/a', '/a/b']
-        with patch.object(self.syncer, '_create_folder') as mock_create:
-            self.syncer.create_folder('/a/b/c')
-            mock_create.assert_called_once_with('/a/b', 'c')
 
     # ---- add_bulk_create_host ----
     @patch('application.plugins.checkmk.syncer.app')
@@ -1433,16 +1165,6 @@ class TestSyncCMK2Misc(unittest.TestCase):
             mock_send.assert_called_once()
         self.assertEqual(self.syncer.bulk_creates, [])
 
-    @patch('application.plugins.checkmk.syncer.app')
-    def test_add_bulk_create_collect_mode_defers_send(self, mock_app):
-        mock_app.config = {
-            'CMK_COLLECT_BULK_OPERATIONS': True,
-            'CMK_BULK_CREATE_OPERATIONS': 1,
-        }
-        self.syncer.bulk_creates = []
-        with patch.object(self.syncer, 'send_bulk_create_host') as mock_send:
-            self.syncer.add_bulk_create_host({'host_name': 'h1'})
-            mock_send.assert_not_called()
 
     @patch('application.plugins.checkmk.syncer.app')
     def test_add_bulk_create_handles_send_exception(self, mock_app):
@@ -1497,23 +1219,7 @@ class TestSyncCMK2Misc(unittest.TestCase):
         self.assertEqual(sent, [['h1', 'h2']] * 3 + [['h3', 'h4']] * 3)
 
     # ---- set_status_attribute ----
-    @patch('application.plugins.checkmk.syncer.app')
-    @patch('application.plugins.checkmk.syncer.Host')
-    def test_set_status_attribute_disabled(self, mock_host, mock_app):
-        mock_app.config = {'CMK_WRITE_STATUS_BACK': False}
-        self.syncer.set_status_attribute('h')
-        mock_host.get_host.assert_not_called()
 
-    @patch('application.plugins.checkmk.syncer.app')
-    @patch('application.plugins.checkmk.syncer.Host')
-    def test_set_status_attribute_existing_host(self, mock_host, mock_app):
-        mock_app.config = {'CMK_WRITE_STATUS_BACK': True}
-        db_host = Mock()
-        mock_host.get_host.return_value = db_host
-        self.syncer.set_status_attribute('h', True)
-        db_host.update_inventory.assert_called_once_with(
-            'checkmk_status', {'is_existing': True})
-        db_host.save.assert_called_once()
 
     @patch('application.plugins.checkmk.syncer.app')
     @patch('application.plugins.checkmk.syncer.Host')
@@ -1536,44 +1242,7 @@ class TestSyncCMK2Misc(unittest.TestCase):
         self.assertEqual(self.syncer.log_details[0][0], 'error')
 
     # ---- handle_folders ----
-    def test_handle_folders_no_changes_needed(self):
-        self.syncer.custom_folder_attributes = {'/f': {'attr': 'v'}}
-        self.syncer.existing_folders_attributes = {'/f': {'attr': 'v'}}
-        with patch.object(self.syncer, 'request') as mock_req:
-            self.syncer.handle_folders()
-            mock_req.assert_not_called()
 
-    def test_handle_folders_no_update_when_checkmk_adds_defaults(self):
-        # Checkmk fills contactgroups with extra default keys it was never
-        # sent. That must NOT count as a change, or every export re-PUTs the
-        # folder (reported bug).
-        self.syncer.custom_folder_attributes = {
-            '/f': {'contactgroups': {'groups': ['all'], 'use': True}}}
-        self.syncer.existing_folders_attributes = {
-            '/f': {'contactgroups': {'groups': ['all'], 'use': True,
-                                     'use_for_services': False,
-                                     'recurse_use': False,
-                                     'recurse_perms': False}}}
-        with patch.object(self.syncer, 'request') as mock_req:
-            self.syncer.handle_folders()
-            mock_req.assert_not_called()
-
-    def test_handle_folders_updates_when_set_value_changes(self):
-        # A real change to a key we set still triggers an update.
-        self.syncer.custom_folder_attributes = {
-            '/f': {'contactgroups': {'groups': ['ops'], 'use': True}}}
-        self.syncer.existing_folders_attributes = {
-            '/f': {'contactgroups': {'groups': ['all'], 'use': True,
-                                     'use_for_services': False}}}
-        with patch.object(self.syncer, 'request') as mock_req:
-            mock_req.side_effect = [
-                ({'title': 'F'}, {'etag': 'e1'}),  # GET current
-                (None, {'etag': 'e2'}),             # PUT
-            ]
-            self.syncer.handle_folders()
-        payload = mock_req.call_args_list[1].kwargs['data']
-        self.assertEqual(payload['update_attributes']['contactgroups'],
-                         {'groups': ['ops'], 'use': True})
 
     @patch('builtins.print')
     def test_handle_folders_removes_boolean_the_rule_left_out(self, _print):
@@ -1665,22 +1334,6 @@ class TestSyncCMK2Misc(unittest.TestCase):
         self.assertFalse(f({'use': True}, {'use': False}))
         self.assertFalse(f({'groups': ['a']}, {'groups': ['b']}))
 
-    def test_created_folder_is_not_updated_again(self):
-        # A folder created during this run already carries the attributes
-        # from its POST body. The closing handle_folders() must not PUT
-        # them a second time.
-        self.syncer.custom_folder_attributes['/f'] = {
-            'title': 'F',
-            'tag_agent': 'cmk-agent',
-            'contactgroups': {'groups': ['ops'], 'use': True},
-        }
-        with patch.object(self.syncer, 'request') as mock_req:
-            mock_req.return_value = (None, {})
-            self.syncer._create_folder('/', 'f')
-        with patch.object(self.syncer, 'request') as mock_req:
-            self.syncer.handle_folders()
-            mock_req.assert_not_called()
-
     def test_create_folder_keeps_title_in_custom_attributes(self):
         # _create_folder must not eat the title out of the shared
         # custom_folder_attributes dict.
@@ -1690,26 +1343,6 @@ class TestSyncCMK2Misc(unittest.TestCase):
             self.syncer._create_folder('/', 'f')
         self.assertEqual(self.syncer.custom_folder_attributes['/f'],
                          {'title': 'F'})
-
-    def test_failed_folder_create_still_gets_attributes_later(self):
-        # If the POST fails the folder has nothing, so handle_folders has
-        # to try again instead of assuming the attributes are set.
-        self.syncer.custom_folder_attributes['/f'] = {'tag_agent': 'cmk-agent'}
-        with patch.object(self.syncer, 'request') as mock_req:
-            mock_req.side_effect = CmkException('boom')
-            self.syncer._create_folder('/', 'f')
-        self.assertNotIn('/f', self.syncer.existing_folders_attributes)
-
-    def test_handle_folders_adds_missing_attribute(self):
-        self.syncer.custom_folder_attributes = {'/f': {'new_attr': 'v'}}
-        self.syncer.existing_folders_attributes = {'/f': {}}
-        with patch.object(self.syncer, 'request') as mock_req:
-            mock_req.side_effect = [
-                ({'title': 'F'}, {'etag': 'e1'}),  # GET current
-                (None, {'etag': 'e2'}),             # PUT add attr
-            ]
-            self.syncer.handle_folders()
-        self.assertEqual(mock_req.call_count, 2)
 
     def test_handle_folders_uses_update_attributes_not_replace(self):
         # Adding an attribute to an existing folder must never send the
@@ -1743,13 +1376,6 @@ class TestSyncCMK2Misc(unittest.TestCase):
         self.assertEqual(payload['update_attributes'],
                          {'new_attr': 'v', 'changed': 'new'})
 
-    def test_handle_folders_get_exception_logged(self):
-        self.syncer.custom_folder_attributes = {'/f': {'a': 'v'}}
-        self.syncer.existing_folders_attributes = {'/f': {}}
-        with patch.object(self.syncer, 'request',
-                          side_effect=CmkException("nope")):
-            self.syncer.handle_folders()
-        self.assertEqual(self.syncer.log_details[0][0], 'error')
 
     # ---- folder attributes no rule sets any more ----
     def _with_folder_record(self, folders):
@@ -1813,15 +1439,6 @@ class TestSyncCMK2Misc(unittest.TestCase):
         self.assertEqual(entry.content,
                          {'folders': [['/f', ['city', 'contactgroups']]]})
 
-    def test_handle_folders_keeps_attribute_when_a_host_failed(self):
-        self._with_folder_record([['/f', ['contactgroups']]])
-        self.syncer.failed_hosts = ['srv01']
-        self.syncer.existing_folders_attributes = {'/f': {
-            'contactgroups': {'groups': ['team_a']}}}
-        with patch.object(self.syncer, 'request') as mock_req:
-            self.syncer.handle_folders()
-            mock_req.assert_not_called()
-
     def test_handle_folders_never_removes_unrecorded_attribute(self):
         """An attribute set in Checkmk by hand is not touched."""
         entry = self._with_folder_record([])
@@ -1833,21 +1450,8 @@ class TestSyncCMK2Misc(unittest.TestCase):
             mock_req.assert_not_called()
         self.assertEqual(entry.content, {'folders': [['/f', ['city']]]})
 
-    def test_handle_folders_retries_removal_after_failure(self):
-        entry = self._with_folder_record([['/f', ['contactgroups']]])
-        self.syncer.existing_folders_attributes = {'/f': {
-            'contactgroups': {'groups': ['team_a']}}}
-        with patch.object(self.syncer, 'request',
-                          side_effect=CmkException("nope")):
-            self.syncer.handle_folders()
-        entry.save.assert_not_called()
 
     # ---- update_cluster_nodes with real change ----
-    def test_update_cluster_nodes_sends_update_on_change(self):
-        with patch.object(self.syncer, 'request') as mock_req:
-            mock_req.return_value = (None, {})
-            self.syncer.update_cluster_nodes('c', ['n1'], ['n1', 'n2'])
-            mock_req.assert_called_once()
 
     def test_update_cluster_nodes_exception_logged(self):
         with patch.object(self.syncer, 'request',

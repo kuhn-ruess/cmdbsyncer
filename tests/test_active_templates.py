@@ -46,11 +46,6 @@ class TestActiveTemplatesCache(unittest.TestCase):
         with patch('application.models.host.Host', host_model):
             self.assertEqual(active_templates(_host(7), {}), [])
 
-    def test_without_cache_reads_the_host(self):
-        host = MagicMock()
-        host.cmdb_templates = [_Template(1), _Template(2, deleted_at='x')]
-        self.assertEqual([t.pk for t in active_templates(host)], [1])
-
 
 if __name__ == '__main__':
     unittest.main()

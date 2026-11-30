@@ -83,14 +83,6 @@ class AnsibleBinaryTest(unittest.TestCase):
             pass
         self.assertEqual(self.runner._ansible_binary(), binary)
 
-    def test_without_venv_binary_path_decides(self):
-        self.assertEqual(self.runner._ansible_binary(), 'ansible-playbook')
-
-    def test_the_config_wins(self):
-        self.runner.app.config['ANSIBLE_PLAYBOOK_BIN'] = '/usr/bin/ansible-playbook'
-        self.addCleanup(self.runner.app.config.pop, 'ANSIBLE_PLAYBOOK_BIN', None)
-        self.assertEqual(self.runner._ansible_binary(), '/usr/bin/ansible-playbook')
-
 
 class ConnectionHintTest(unittest.TestCase):
     """

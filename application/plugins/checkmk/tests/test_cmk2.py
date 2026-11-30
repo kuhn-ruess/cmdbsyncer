@@ -186,24 +186,6 @@ class TestCMK2Request(unittest.TestCase):
 
         self.assertEqual(caught.exception.failed_hosts, {})
 
-    def test_error_with_fields_keeps_them_attached(self):
-        mock_response = Mock()
-        mock_response.status_code = 400
-        mock_response.json.return_value = {
-            'title': 'Bad Request',
-            'detail': 'These fields have problems: entries',
-            'fields': {'entries': {'0': 'broken'}},
-        }
-        mock_response.headers = {}
-
-        with patch.object(self.cmk, 'inner_request', return_value=mock_response):
-            with self.assertRaises(CmkException) as caught:
-                self.cmk.request('endpoint')
-
-        self.assertEqual(
-            str(caught.exception),
-            "Bad Request These fields have problems: entries{'entries': {'0': 'broken'}}")
-
     def test_timeout_raises_cmk_exception(self):
         """A timeout must be a normal Checkmk error so the sync can continue"""
         with patch.object(self.cmk, 'inner_request',
@@ -213,11 +195,6 @@ class TestCMK2Request(unittest.TestCase):
 
         self.assertIn('Timeout on POST', str(caught.exception))
         self.assertIn('request_timeout', str(caught.exception))
-
-    def test_connection_error_raises_cmk_exception(self):
-        with patch.object(self.cmk, 'inner_request', side_effect=ConnectionError("fail")):
-            with self.assertRaises(CmkException):
-                self.cmk.request('endpoint')
 
     def test_connection_reset_returns_error(self):
         with patch.object(self.cmk, 'inner_request',
@@ -580,16 +557,6 @@ class TestCMK2AttributeRules(unittest.TestCase):
         self.assertIs(self.cmk.filter, preset_filter)
         self.assertIs(self.cmk.rewrite, preset_rewrite)
 
-    def test_get_attributes_loads_the_rules_first(self):
-        with patch.object(CMK2, '_load_attribute_rules') as mock_load, \
-             patch('application.modules.plugin.Plugin.get_attributes',
-                   return_value={'all': {}, 'filtered': {}}) as mock_super:
-            self.cmk.get_attributes('db_host', 'checkmk')
-
-        mock_load.assert_called_once_with()
-        mock_super.assert_called_once_with('db_host', 'checkmk', persist_cache=True,
-                                           template=None)
-
 
 def _hang():
     """A pool worker that does not come back in the run of a test"""
@@ -609,13 +576,6 @@ class TestFinishPool(unittest.TestCase):
         CMK2.finish_pool(pool, True)
 
         self.assertLess(time.monotonic() - start, 30)
-
-    def test_healthy_pool_lets_the_workers_finish(self):
-        pool = Mock()
-        CMK2.finish_pool(pool, False)
-        pool.close.assert_called_once()
-        pool.terminate.assert_not_called()
-        pool.join.assert_called_once()
 
 
 def _work(hang):

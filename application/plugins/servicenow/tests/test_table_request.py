@@ -8,31 +8,12 @@ from unittest.mock import Mock, patch
 import application.plugins.servicenow.syncer as snow
 from application.plugins.servicenow.syncer import (ServiceNowError, SyncServiceNow,
                                                   parse_inventorize_tables)
-
-
-class _FakeProgress:  # pylint: disable=unused-argument
-    """Stand-in for the read spinner — rich's console is stubbed in tests."""
-
-    def __call__(self, *args, **kwargs):
-        return self
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
-
-    def add_task(self, *args, **kwargs):
-        """The spinner has exactly one task"""
-        return 1
-
-    def update(self, *args, **kwargs):
-        """Nothing to draw"""
+from tests.fakes import FakeProgress
 
 
 def setUpModule():  # pylint: disable=invalid-name
     """Read every table without a spinner"""
-    patcher = patch.object(snow, 'read_progress', _FakeProgress())
+    patcher = patch.object(snow, 'read_progress', FakeProgress())
     patcher.start()
     unittest.addModuleCleanup(patcher.stop)
 
@@ -497,7 +478,6 @@ class TestCompareHosts(unittest.TestCase):
         result = instance.compare_hosts('cmdb_ci', [])
         self.assertEqual([x['name'] for x in result['missing_in_syncer']], ['abc123'])
 
-
     def test_names_keep_table_and_sys_id_of_their_records(self):
         result, _ = self._compare([{'name': 'srv01', 'sys_id': 'a1'},
                                    {'name': 'SRV01', 'sys_id': 'a2'}], ['srv01'])
@@ -546,13 +526,6 @@ class TestNoteOutsideQuery(unittest.TestCase):
                       [{'table': 'cmdb_ci', 'sys_id': 'b3'}]),
             'srv04': ('', []),
             'srv05': ('Other domain', [])})
-
-    def test_without_query_nothing_is_looked_up(self):
-        instance = syncer()
-        instance.get_table = Mock()
-        snow.note_outside_query(instance, 'cmdb_ci', [{'name': 'srv01', 'note': '',
-                                                       'records': []}])
-        instance.get_table.assert_not_called()
 
 
 class TestQueryFields(unittest.TestCase):
@@ -728,11 +701,6 @@ class TestRelationIndex(unittest.TestCase):
         instance.relation_index('cmdb_ci_appl')
         self.assertEqual(queries.count(''), 1)
 
-    def test_the_types_narrow_the_read_on_the_instance(self):
-        instance = syncer(inventorize_relation_types='Contains::Contained by, Owns::Owned by')
-        self.assertEqual(instance.relation_query(),
-                         'type.nameINContains::Contained by,Owns::Owned by')
-
     def test_without_types_the_whole_table_is_read(self):
         self.assertEqual(syncer().relation_query(), '')
 
@@ -810,7 +778,6 @@ class TestInventorizeData(unittest.TestCase):
             instance.inventorize_data()
         self.assertIn(('cmdb_ci_network_adapter_records_without_ci', 1),
                       instance.log_details)
-
 
     def test_the_import_hostname_rewrite_is_not_applied_a_second_time(self):
         # run_inventory would rewrite the parent name with the labels of

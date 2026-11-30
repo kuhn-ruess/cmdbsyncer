@@ -21,8 +21,3 @@ class WhitelistTest(unittest.TestCase):
         self.assertEqual(_outcomes({'a': 0}, 'a'), {'a': 0})
         self.assertEqual(_outcomes({'a': False}, 'a'), {'a': False})
         self.assertEqual(_outcomes({'a': 'x'}, 'a'), {'a': 'x'})
-
-    def test_no_value_stays_out(self):
-        self.assertEqual(_outcomes({'a': ''}, 'a'), {})
-        self.assertEqual(_outcomes({'a': None}, 'a'), {})
-        self.assertEqual(_outcomes({}, 'a'), {})

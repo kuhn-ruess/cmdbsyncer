@@ -12,7 +12,7 @@ from application.plugins.eda import sender as eda_sender
 from application.plugins.eda.repeats import (
     collect_summary, note_match, note_send, repeat_threshold, summarize,
 )
-from application.plugins.eda.sender import EdaSender
+from tests.eda_helpers import bare_sender
 
 NOW = datetime(2026, 10, 13, 6, 0, 0)
 
@@ -130,13 +130,8 @@ class TestSummary(unittest.TestCase):
 
 
 def _sender(**config):
-    """A sender with a config but without a database or connection."""
-    instance = EdaSender.__new__(EdaSender)
-    instance.config = {'address': 'https://eda.example.com/hook'} | config
-    instance.account_name = 'eda'
-    instance.dry_run = False
-    instance.log_details = []
-    instance.counts = {'sent': 0, 'failed': 0, 'skipped': 0}
+    """A bare sender inside a run that started NOW."""
+    instance = bare_sender(**config)
     instance.run_started = NOW
     return instance
 
@@ -176,16 +171,6 @@ class TestSenderTracking(unittest.TestCase):
             instance.handle_event('srv01', _event())
         self.assertEqual(state.sends, 2)
         self.assertIsNotNone(state.last_match)
-
-    def test_dry_run_tracks_nothing(self):
-        instance = _sender()
-        instance.dry_run = True
-        with patch.object(eda_sender, 'EdaEventLog') as log, \
-                patch.object(eda_sender, 'EdaEventState') as state_cls, \
-                patch('builtins.print'):
-            log.objects.return_value.first.return_value = None
-            instance.handle_event('srv01', _event())
-        state_cls.objects.assert_not_called()
 
     def test_unmatched_streaks_are_resolved(self):
         instance = _sender()

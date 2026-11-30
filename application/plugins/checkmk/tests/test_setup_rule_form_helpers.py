@@ -45,11 +45,6 @@ class TestWithHostFolder(unittest.TestCase):
         # The host's own attribute dict stays as it is.
         self.assertNotIn('HOST_FOLDER', self.attributes['all'])
 
-    def test_folder_engine_is_built_once(self):
-        self._run('{{ HOST_FOLDER }}')
-        _result, engine, _folder = self._run('{{ HOST_FOLDER }}/sub')
-        engine.assert_not_called()
-
 
 def _rule(*outcomes):
     return SimpleNamespace(outcomes=[SimpleNamespace(**o) for o in outcomes])

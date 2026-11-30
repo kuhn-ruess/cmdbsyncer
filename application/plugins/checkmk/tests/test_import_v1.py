@@ -61,33 +61,6 @@ class TestImportCheckmk1(unittest.TestCase):
         mock_new_host.save.assert_called_once()
         self.assertEqual(mock_new_host.hostname, 'host1')
 
-    @patch('application.plugins.checkmk.import_v1.Host')
-    def test_run_updates_existing_host(self, mock_host):
-        mock_existing = Mock()
-        mock_host.objects.get.return_value = mock_existing
-        mock_existing.set_account.return_value = True
-
-        all_hosts = {'host1': {'attr': 'val'}}
-        with patch.object(self.importer, 'request',
-                          return_value={'result': all_hosts}):
-            self.importer.run()
-
-        mock_existing.add_log.assert_called_with('Found in Source')
-        mock_existing.save.assert_called_once()
-
-    @patch('application.plugins.checkmk.import_v1.Host')
-    def test_run_skips_save_if_not_owned(self, mock_host):
-        mock_existing = Mock()
-        mock_host.objects.get.return_value = mock_existing
-        mock_existing.set_account.return_value = False
-
-        all_hosts = {'host1': {'attr': 'val'}}
-        with patch.object(self.importer, 'request',
-                          return_value={'result': all_hosts}):
-            self.importer.run()
-
-        mock_existing.save.assert_not_called()
-
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

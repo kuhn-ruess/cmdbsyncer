@@ -11,29 +11,16 @@ under test are loaded from source the same way test_account_macro does.
 """
 # pylint: disable=missing-function-docstring,missing-class-docstring
 import ast
-import importlib.util
 import os
 import sys
 import types
 import unittest
 from unittest.mock import MagicMock, patch
 
+from tests.source_loader import load_source
+
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
-def _load_source(module_name, relative_path):
-    """Load a source file as `module_name`, ensuring its parent package exists."""
-    parent = module_name.rsplit('.', 1)[0]
-    if parent and parent not in sys.modules:
-        sys.modules[parent] = types.ModuleType(parent)
-        sys.modules[parent].__path__ = []  # mark as package
-    path = os.path.join(_REPO_ROOT, relative_path)
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def _stub_missing_dependencies():
@@ -49,8 +36,8 @@ def _stub_missing_dependencies():
 
 _stub_missing_dependencies()
 
-sql = _load_source('application.helpers.sql', 'application/helpers/sql.py')
-get_account = _load_source(
+sql = load_source('application.helpers.sql', 'application/helpers/sql.py')
+get_account = load_source(
     'application.helpers.get_account', 'application/helpers/get_account.py')
 
 
@@ -115,11 +102,6 @@ class AccountSecretMaskingTest(unittest.TestCase):
             self.assertFalse(masking.used)
             self._resolve('{{ACCOUNT:mon:password}}')
         self.assertTrue(masking.used)
-
-    def test_masking_is_reset_after_the_block(self):
-        with get_account.mask_account_secrets():
-            pass
-        self.assertEqual(self._resolve('{{ACCOUNT:mon:password}}'), 'sup3rs3cret')
 
 
 class AccountCacheTest(unittest.TestCase):

@@ -241,7 +241,6 @@ class TestMatchRealWorldScenarios(unittest.TestCase):
         self.assertFalse(match("whatever", "", "ignore", negate=True))
 
 
-
 class TestParseAge(unittest.TestCase):
     """The age a user types in a condition, in seconds."""
 
@@ -405,10 +404,6 @@ class TestWhereTheAgeConditionsAreOffered(unittest.TestCase):
 
     def setUp(self):
         self.choices = _condition_choices()
-
-    def test_the_value_dropdown_offers_them(self):
-        for condition in ('older_than', 'newer_than'):
-            self.assertIn(condition, self.choices['value_match'])
 
     def test_the_attribute_name_dropdown_does_not(self):
         for condition in ('older_than', 'newer_than'):

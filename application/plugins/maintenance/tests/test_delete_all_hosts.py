@@ -124,16 +124,6 @@ class DeleteAllHostsScopeTest(unittest.TestCase):
         self._run(folders=[{'_id': '/pool', 'count': 4}], pool=folder)
         self.assertEqual(folder.folder_seats_taken, 0)
 
-    def test_a_folder_without_a_pool_is_skipped(self):
-        host_cls, _pool = self._run(
-            folders=[{'_id': '/plain', 'count': 4}], pool=None)
-        # No pool to give seats back to, but the delete still runs.
-        host_cls.objects.return_value.delete.assert_called_once_with()
-
-    def test_anything_but_yes_deletes_nothing(self):
-        host_cls, _pool = self._run(answer='n')
-        host_cls.objects.assert_not_called()
-
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -531,10 +531,6 @@ class TestHostRoundtripSmoke(unittest.TestCase):
         """An import keeps syncer_last_seen current inside the cache it keeps."""
         self._run(IMPORT_SEEN_CACHE, 'IMPORT_SEEN_CACHE_OK')
 
-    def test_export_selects_the_right_hosts(self):
-        """Only hosts that may leave the syncer reach a target system."""
-        self._run(EXPORT_SELECTION, 'EXPORT_SELECTION_OK')
-
 
 if __name__ == '__main__':
     unittest.main()

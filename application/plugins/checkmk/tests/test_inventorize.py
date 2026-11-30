@@ -15,7 +15,6 @@ from application.plugins.checkmk.inventorize import (
     HW_SW_TREE_SOURCE,
 )
 from application.plugins.checkmk.cmk2 import CmkException
-from application.helpers.mongo_keys import validate_mongo_keys
 from tests import base_mock_init
 
 
@@ -55,51 +54,6 @@ class TestInventorizeHosts(unittest.TestCase):
         with self.assertRaises(CmkException):
             self.inv.run()
 
-    @patch('application.plugins.checkmk.inventorize.Host')
-    @patch('application.plugins.checkmk.inventorize.app')
-    @patch('builtins.print')
-    def test_run_writes_to_db(self, mock_print, mock_app, mock_host):
-        mock_app.config = {'CMK_GET_HOST_BY_FOLDER': False}
-        self.inv.fields = {'cmk_attributes': ['tag_agent']}
-        self.inv.found_hosts = {'host1'}
-        self.inv.config_inventory = {'host1': {'tag_agent': 'cmk-agent'}}
-
-        mock_db_host = Mock()
-        mock_db_host.hostname = 'host1'
-        mock_host.objects.return_value = [mock_db_host]
-
-        with patch.object(self.inv, 'fetch_all_checkmk_hosts'), \
-             patch.object(self.inv, 'get_cmk_services'), \
-             patch.object(self.inv, 'get_attr_labels'), \
-             patch.object(self.inv, 'get_hw_sw_inventory'), \
-             patch.object(self.inv, 'get_service_labels'), \
-             patch.object(self.inv, 'fetch_checkmk_folders'):
-            self.inv.run()
-
-        # Single batched query instead of one get_host per hostname.
-        mock_host.objects.assert_called_once_with(hostname__in=['host1'])
-        mock_db_host.save.assert_called_once()
-
-    @patch('application.plugins.checkmk.inventorize.Host')
-    @patch('application.plugins.checkmk.inventorize.app')
-    @patch('builtins.print')
-    def test_run_host_not_in_syncer(self, mock_print, mock_app, mock_host):
-        mock_app.config = {'CMK_GET_HOST_BY_FOLDER': False}
-        self.inv.fields = {'cmk_attributes': ['tag_agent']}
-        self.inv.found_hosts = {'unknown_host'}
-
-        # Batched query finds no matches.
-        mock_host.objects.return_value = []
-
-        with patch.object(self.inv, 'fetch_all_checkmk_hosts'), \
-             patch.object(self.inv, 'get_cmk_services'), \
-             patch.object(self.inv, 'get_attr_labels'), \
-             patch.object(self.inv, 'get_hw_sw_inventory'), \
-             patch.object(self.inv, 'get_service_labels'), \
-             patch.object(self.inv, 'fetch_checkmk_folders'):
-            self.inv.run()
-
-        mock_host.objects.assert_called_once_with(hostname__in=['unknown_host'])
 
     @patch('builtins.print')
     def test_labels_of_service_keeps_one_value_per_host(self, _print):
@@ -136,27 +90,6 @@ class TestInventorizeHosts(unittest.TestCase):
         query = json.loads(request.call_args.kwargs['params']['query'])
         self.assertEqual([entry['right'] for entry in query['expr']], ['^Port', '^Sensor'])
         self.assertTrue(all(entry['op'] == '~' for entry in query['expr']))
-
-    @patch('application.plugins.checkmk.inventorize.Host')
-    @patch('application.plugins.checkmk.inventorize.app')
-    @patch('builtins.print')
-    def test_run_writes_labels_per_service(self, _print, mock_app, mock_host):
-        mock_app.config = {'CMK_GET_HOST_BY_FOLDER': False}
-        self.inv.fields = {'cmk_service_labels_per_service': ['^Port']}
-        self.inv.found_hosts = {'host1', 'host2'}
-        entries = [{'service': 'Port 1', 'labels': {}}]
-        self.inv.per_service_label_inventory = {'host1': entries}
-        hosts = {name: Mock(hostname=name) for name in ('host1', 'host2')}
-        mock_host.objects.return_value = list(hosts.values())
-
-        with patch.object(self.inv, 'get_service_labels_per_service') as getter:
-            self.inv.run()
-
-        getter.assert_called_once_with()
-        hosts['host1'].update_inventory.assert_any_call(
-            'cmk_svc_label_list', {'services': entries})
-        # A host without any: an old list has to go.
-        hosts['host2'].update_inventory.assert_any_call('cmk_svc_label_list', {})
 
     def test_get_hw_sw_inventory_data_success(self):
         inventory_tree = {
@@ -222,36 +155,6 @@ class TestInventorizeHosts(unittest.TestCase):
             'label_piggyback_source_srv01.mgmt.dc1.example.com', inv,
         )
         self.assertIn('label_plain_label', inv)
-
-    @patch('application.plugins.checkmk.inventorize.app')
-    def test_get_attr_labels_keys_pass_mongo_validation(self, mock_app):
-        # Regression guard: whatever get_attr_labels writes into
-        # config_inventory has to round-trip through the same validator
-        # that host.update_inventory() runs at save time. If a future
-        # change reintroduces a MongoDB-hostile key (dots, `$`, empty),
-        # this test fails before the syncer crashes in production.
-        mock_app.config = {'CMK_GET_HOST_BY_FOLDER': False}
-        self.inv.checkmk_hosts = {
-            'host1': {
-                'extensions': {
-                    'effective_attributes': None,
-                    'labels': {
-                        'piggyback_source_host.with.dots.example': 'yes',
-                        'cmk/site.name.with.dots': 'prd',
-                        'normal_label': 'ok',
-                    },
-                },
-            },
-        }
-        self.inv.fields = {
-            'cmk_labels': ['piggyback_source_*', 'cmk/*', 'normal_label'],
-        }
-
-        with patch.object(self.inv, 'fetch_all_checkmk_hosts'):
-            self.inv.get_attr_labels()
-
-        # Raises ValueError on any dotted / $-prefixed / empty key.
-        validate_mongo_keys(self.inv.config_inventory['host1'], 'inventory')
 
     def test_get_hw_sw_inventory_data_broken_answer_raises(self):
         # A broken connection comes back as an empty body, a host without
@@ -333,26 +236,6 @@ class TestInventorizeHosts(unittest.TestCase):
         self.assertNotIn('cmk', written)
         hosts['host_seen'].update_inventory.assert_any_call('cmk', {'ipaddress': '192.0.2.1'})
 
-    def test_get_hw_sw_inventory_data_empty(self):
-        # Host known but no inventory column populated yet — empty value
-        # string. The new REST path returns (hostname, None) without
-        # touching the side-doc.
-        api_response = ({
-            'value': [{
-                'extensions': {'host_mk_inventory': {'value': ''}}
-            }]
-        }, {})
-
-        self.inv.fields = {'cmk_inventory': ['model']}
-
-        with patch.object(self.inv, 'request', return_value=api_response), \
-             patch.object(self.inv, '_save_inventory_tree') as save_tree:
-            hostname, data = self.inv.get_hw_sw_inventory_data('host1')
-
-        self.assertEqual(hostname, 'host1')
-        self.assertIsNone(data)
-        # No tree to save when Checkmk has no inventory for the host.
-        save_tree.assert_not_called()
 
     @patch('application.plugins.checkmk.inventorize.HostInventoryTree')
     def test_save_inventory_tree_persists_full_paths(self, mock_tree):

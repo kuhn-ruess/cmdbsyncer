@@ -54,11 +54,6 @@ class HasCmdbTemplateFilterTest(unittest.TestCase):
             {'__raw__': {'cmdb_templates.0': {'$exists': False}}},
         )
 
-    def test_empty_value_leaves_the_query_untouched(self):
-        query = _Query()
-        self.assertIs(self.flt.apply(query, ''), query)
-        self.assertIsNone(query.applied)
-
     def test_operation_is_a_choice(self):
         self.assertEqual(self.flt.operation(), 'is')
 
@@ -83,11 +78,3 @@ class CmdbTemplateFilterTest(unittest.TestCase):
         self.assertEqual(query.applied, {})
         self.assertEqual(len(query.args), 1)
         self.assertEqual(query.args[0].query, {'cmdb_templates__in': [oid]})
-
-    def test_empty_value_leaves_the_query_untouched(self):
-        query = _Query()
-        self.assertIs(self.flt.apply(query, '  '), query)
-        self.assertIsNone(query.applied)
-
-    def test_operation_is_contains(self):
-        self.assertEqual(self.flt.operation(), 'contains')

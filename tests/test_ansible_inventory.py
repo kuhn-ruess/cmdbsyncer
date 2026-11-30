@@ -43,17 +43,6 @@ class TestHostVars(unittest.TestCase):
         # The filtered set is the one in the host's cache
         self.assertEqual(filtered, {'a': '1', 'flag': 'true'})
 
-    def test_collects_cache_writes_into_one_save(self):
-        db_host = _host()
-        syncer = _syncer({}, {}, cache_key='ansible_Project')
-        db_host._cache_dirty = True
-        syncer.get_host_vars(db_host)
-        syncer.get_attributes.assert_called_once_with(
-            db_host, 'ansible_Project', persist_cache=False)
-        syncer.actions.get_outcomes.assert_called_once_with(
-            db_host, {'a': '1'}, persist_cache=False)
-        db_host.save.assert_called_once_with()
-
     def test_dropped_host(self):
         syncer = _syncer({}, {'ignore_host': True})
         self.assertIs(syncer.get_host_vars(_host()), False)

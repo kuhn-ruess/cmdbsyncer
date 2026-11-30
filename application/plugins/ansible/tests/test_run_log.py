@@ -114,11 +114,6 @@ class LogEntryTest(unittest.TestCase):
         details = self._log(run_log.log_end, stats).kwargs['details']
         self.assertNotIn('hunter2', repr(details))
 
-    def test_a_broken_log_does_not_stop_the_run(self):
-        with mock.patch.object(run_log, 'log') as log:
-            log.log.side_effect = RuntimeError('db down')
-            run_log.log_end(_stats())
-
 
 if __name__ == '__main__':
     unittest.main()

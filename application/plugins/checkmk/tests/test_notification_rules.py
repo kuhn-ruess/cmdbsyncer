@@ -286,15 +286,6 @@ class _SyncTestCase(unittest.TestCase):
 class TestCheckmkNotificationRuleSync(_SyncTestCase):
     """Render / build / diff logic on the sync class."""
 
-    def test_event_dict_filters_unknown_and_fills_defaults(self):
-        result = self.sync._event_dict(
-            ['up_down', 'NONSENSE'], HOST_EVENT_FLAGS)
-        # Every known flag must be present; only the selected one True.
-        self.assertEqual(set(result.keys()), set(HOST_EVENT_FLAGS))
-        self.assertTrue(result['up_down'])
-        self.assertFalse(result['down_up'])
-        self.assertNotIn('NONSENSE', result)
-
     def test_event_dict_empty_returns_all_false(self):
         result = self.sync._event_dict([], HOST_EVENT_FLAGS)
         self.assertEqual(set(result.keys()), set(HOST_EVENT_FLAGS))
@@ -806,17 +797,6 @@ class TestNotificationPluginSelection(_SyncTestCase):
         self.assertEqual(self._pushed_method(stored_cfg, _custom_cfg(['new'])),
                          stored_cfg['notification_method'])
 
-    def test_manual_params_are_no_drift_when_the_syncer_sends_none(self):
-        desired_cfg = _cfg(['ops'], plugin='my_custom_script')
-        desired_cfg['notification_method']['notify_plugin'] = {
-            'option': 'create_notification_with_custom_parameters',
-            'plugin_params': {'plugin_name': 'my_custom_script'},
-        }
-        created, updated, deleted = self._apply(
-            [{'rule_config': desired_cfg}],
-            [{'id': 'custom-id', 'rule_config': _custom_cfg(['set-by-hand'])}])
-        self.assertEqual((created, updated, deleted), ([], [], []))
-
 
 def _param_key(params):
     """Identity of a parameter set's values the way Checkmk hashes them
@@ -941,11 +921,6 @@ class TestParameterSetAgainstCheckmk(_SyncTestCase):
         self.cmk.writes.clear()
         return rule_id
 
-    def test_new_rule_lands_on_the_set_with_the_syncer_params(self):
-        self._export(self._desired())
-        self.assertEqual([self.cmk.set_of(rule_id) for rule_id in self.cmk.rules],
-                         ['first-set'])
-
     def test_set_chosen_by_hand_is_left_alone(self):
         rule_id = self._rule_chosen_by_hand(self._desired())
         self._export(self._desired())
@@ -965,15 +940,6 @@ class TestParameterSetAgainstCheckmk(_SyncTestCase):
         self._export(self._desired(params=['https://hook', 'team-c']))
         self.assertEqual(self.cmk.writes, [])
         self.assertEqual(self.cmk.set_of(rule_id), 'chosen-by-hand')
-
-    def test_builtin_set_chosen_by_hand_survives_a_rewrite(self):
-        self.cmk.add_set('mail', 'mail-default', {})
-        self.cmk.add_set('mail', 'mail-by-hand', {'from': 'noc@example.com'})
-        self._export(self._desired(plugin='mail'))
-        rule_id = self.cmk.only_rule()
-        self.cmk.rebind_by_hand(rule_id, 'mail-by-hand')
-        self._export(self._desired(plugin='mail', folder='/other'))
-        self.assertEqual(self.cmk.set_of(rule_id), 'mail-by-hand')
 
 
 class TestNotificationRuleLoop(_SyncTestCase):

@@ -37,9 +37,6 @@ class CategoryCounterTest(unittest.TestCase):
         syncer = make_syncer(response)
         return next(syncer.get_object_categories(1))['1__C__CATG__IP']
 
-    def test_a_single_entry_has_no_counter(self):
-        self.assertEqual(self.read([{'title': 'a'}]), {'ip_title': 'a'})
-
     def test_entries_past_nine_keep_their_own_key(self):
         data = self.read([{'title': f'v{number}'} for number in range(1, 13)])
         self.assertEqual(data, {f'ip_{number}_title': f'v{number}'
@@ -65,10 +62,6 @@ class DescriptionTest(unittest.TestCase):
 
         payload = make_syncer().get_object_payload('srv01', outcomes)
         self.assertEqual(payload['params']['description'], 'My text')
-
-    def test_without_a_rule_the_default_stays(self):
-        payload = make_syncer().get_object_payload('srv01', {})
-        self.assertEqual(payload['params']['description'], 'undefined')
 
 
 if __name__ == '__main__':

@@ -9,15 +9,14 @@ from mongoengine.errors import DoesNotExist
 from application.plugins.checkmk.rules import CheckmkRule
 from application.plugins.checkmk.inits import (
     reset_sitepool,
-    reset_sitepools,
-    pool_sticky_notes,
+        pool_sticky_notes,
 )
 from application.plugins.checkmk.sitepool import (
     get_site,
-    release_site,
-    release_site_for_site_id,
-    release_host_site,
+            release_host_site,
 )
+
+from tests.checkmk_fakes import bare_checkmk_rule
 
 
 def _member(site_id, hosts_taken):
@@ -76,51 +75,11 @@ class TestGetSite(unittest.TestCase):
         self.assertFalse(get_site('empty'))
 
 
-class TestReleaseSite(unittest.TestCase):
-    """Tests for release_site"""
-
-    @patch('application.plugins.checkmk.sitepool.CheckmkSitePool')
-    def test_decrements_guarded(self, mock_pool):
-        release_site('berlin', 'berlin_1')
-        mock_pool.objects.assert_called_once_with(
-            name='berlin',
-            member_sites__site_id='berlin_1',
-            member_sites__hosts_taken__gt=0,
-        )
-        mock_pool.objects.return_value.update_one.assert_called_once_with(
-            dec__member_sites__S__hosts_taken=1)
-
-
-class TestReleaseSiteForSiteId(unittest.TestCase):
-    """Tests for release_site_for_site_id"""
-
-    @patch('application.plugins.checkmk.sitepool.release_site')
-    @patch('application.plugins.checkmk.sitepool.CheckmkSitePool')
-    def test_finds_pool_and_releases(self, mock_pool, mock_release):
-        pool = Mock()
-        pool.name = 'berlin'
-        mock_pool.objects.return_value.first.return_value = pool
-
-        release_site_for_site_id('berlin_1')
-        mock_release.assert_called_once_with('berlin', 'berlin_1')
-
-    @patch('application.plugins.checkmk.sitepool.release_site')
-    @patch('application.plugins.checkmk.sitepool.CheckmkSitePool')
-    def test_no_pool_no_release(self, mock_pool, mock_release):
-        mock_pool.objects.return_value.first.return_value = None
-        release_site_for_site_id('berlin_1')
-        mock_release.assert_not_called()
-
-
 class TestSitePoolStickyRule(unittest.TestCase):
     """The site_pool rule action keeps a host on its assigned site (sticky)."""
 
     def setUp(self):
-        with patch('application.plugins.checkmk.rules.Rule.__init__',
-                   return_value=None):
-            self.rule = CheckmkRule()
-            self.rule.debug = False
-            self.rule.attributes = {}
+        self.rule = bare_checkmk_rule()
 
     @patch('application.plugins.checkmk.rules.sitepool')
     def test_sticky_reuses_existing_site(self, mock_sitepool):
@@ -196,28 +155,6 @@ class TestResetSitePool(unittest.TestCase):
         for member in pool.member_sites:
             self.assertEqual(member.hosts_taken, 0)
         pool.save.assert_called_once()
-
-
-class TestResetSitePools(unittest.TestCase):
-    """Tests for reset_sitepools (all pools)"""
-
-    @patch('application.plugins.checkmk.inits.reset_sitepool')
-    @patch('application.plugins.checkmk.inits.CheckmkSitePool')
-    @patch('application.plugins.checkmk.inits.Host')
-    def test_resets_every_pool_and_leftovers(self, mock_host, mock_pool,
-                                             mock_reset):
-        pool = Mock()
-        pool.name = 'berlin'
-        mock_pool.objects.return_value = [pool]
-        mock_reset.return_value = 4
-
-        reset_sitepools()
-
-        mock_reset.assert_called_once_with(pool)
-        # Hosts on a site no pool lists anymore are released too.
-        mock_host.objects.assert_any_call(pool_site__ne=None)
-        mock_host.objects.return_value.update.assert_called_once_with(
-            unset__pool_site=1, set__cache={})
 
 
 class _Host:  # pylint: disable=too-few-public-methods

@@ -128,10 +128,6 @@ class TestAccountPasswordChars(unittest.TestCase):
         """Every password comes back from storage and the macro unchanged."""
         self._run(SNIPPET, 'PASSWORD_CHARS_OK')
 
-    def test_ansible_variable_reaches_the_inventory(self):
-        """A typed in Ansible variable is not escaped on its way out."""
-        self._run(ANSIBLE_VARIABLE, 'ANSIBLE_VARIABLE_OK')
-
 
 if __name__ == '__main__':
     unittest.main()

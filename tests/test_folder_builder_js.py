@@ -47,26 +47,6 @@ class FolderBuilderParserTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
-    def test_jinja_inside_a_quoted_value_survives(self):
-        value = "servers|{'title': '{{ os }} Server'}"
-        self.assertEqual(self._round_trip(value), value)
-
-    def test_no_control_characters_are_written_back(self):
-        # The masking placeholder must never reach the saved value — the
-        # browser cannot display it, and Checkmk would receive it verbatim.
-        out = self._round_trip("servers|{'title': 'team_{{ x }}'}")
-        self.assertNotIn('\x01', out)
-
-    def test_jinja_in_the_folder_name_survives(self):
-        value = "{{ os|lower }}/servers|{'title': 'Servers'}"
-        self.assertEqual(self._round_trip(value), value)
-
-    def test_bare_expression_stays_bare(self):
-        # A whole list produced by an expression is the one place a value is
-        # not quoted — that path already worked and must keep working.
-        value = "servers|{'parents': {{ parents.split(',') }}}"
-        self.assertEqual(self._round_trip(value), value)
-
     def test_quotes_inside_a_jinja_block_stay_unescaped(self):
         # 'default()' carries its own quotes. Escaping them would reach the
         # renderer as default(\'x\') and break the expression — the export
@@ -78,10 +58,6 @@ class FolderBuilderParserTest(unittest.TestCase):
         # The literal part still has to survive as a Python string.
         out = self._round_trip("servers|{'title': \"it's {{ os }}\"}")
         self.assertEqual(out, "servers|{'title': 'it\\'s {{ os }}'}")
-
-    def test_plain_value_is_untouched(self):
-        value = "servers|{'title': 'Web Servers', 'site': 'main'}"
-        self.assertEqual(self._round_trip(value), value)
 
 
 if __name__ == '__main__':

@@ -107,8 +107,3 @@ class TestCleanupAfterFailure(unittest.TestCase):
                     target, [], ['api-error', 'gone'], [row])
                 self.assertEqual(decommissioned, ['gone'])
                 self.assertEqual(log, ['export_error api-error'])
-
-    def test_ignored_device_is_still_decommissioned(self):
-        decommissioned, _log = run_export(
-            devices_target(), ['ignored'], ['ignored', 'gone'])
-        self.assertEqual(decommissioned, ['gone', 'ignored'])

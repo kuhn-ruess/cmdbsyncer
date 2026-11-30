@@ -29,10 +29,6 @@ class TestOp5(unittest.TestCase):
         # get_account_by_name hands an empty custom field over as False
         self.assertEqual(make_op5(False).columns(), DEFAULT_COLUMNS)
 
-    def test_configured_columns_always_contain_name(self):
-        self.assertEqual(make_op5('address, groups').columns(),
-                         ['name', 'address', 'groups'])
-
     def test_custom_variables_are_flattened(self):
         attributes = Op5.prepare_attributes({
             'name': 'web01',

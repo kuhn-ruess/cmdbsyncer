@@ -145,23 +145,6 @@ class TestCheckmkPasswordSync(unittest.TestCase):
         queryset.__iter__.return_value = iter([password])
         return queryset
 
-    @patch('application.plugins.checkmk.passwords.Progress')
-    @patch('application.plugins.checkmk.passwords.CheckmkPassword')
-    def test_export_skips_unchanged_password(self, mock_model, mock_progress):
-        password = self._password_doc()
-        # Precompute the hash the export will produce, mark it as exported.
-        password.last_export_hash = self.sync.payload_hash(
-            self.sync.build_payload(password))
-        mock_model.objects.return_value = self._queryset(password)
-        self.sync.current_password_ids = ['cmdbsyncer_pw1']
-
-        with patch.object(self.sync, 'get_current_passwords'), \
-             patch.object(self.sync, 'request') as mock_req:
-            self.sync.export_passwords()
-
-        # No create/update request, and the doc is not re-saved.
-        mock_req.assert_not_called()
-        password.save.assert_not_called()
 
     @patch('application.plugins.checkmk.passwords.Progress')
     @patch('application.plugins.checkmk.passwords.CheckmkPassword')

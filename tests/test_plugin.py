@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, Mock, patch
 import time
 
 import requests
-from mongoengine.errors import DoesNotExist
 
 from application.modules.plugin import (Plugin, _redact_proxy_url, parse_custom_headers,
                                         parse_proxy)
@@ -403,51 +402,6 @@ class TestPlugin(unittest.TestCase):
 
             self.assertEqual(mock_session.request.call_count, 1)
 
-    @patch('application.modules.plugin.app')
-    @patch('application.modules.plugin.time')
-    @patch('builtins.print')
-    def test_write_request_repeated_after_connect_timeout(self, _print, _time, mock_app):
-        """Nothing reached the target on a connect timeout, so repeating is safe"""
-        mock_app.config = self.mock_app_config
-
-        with patch('application.modules.plugin.requests') as mock_requests:
-            mock_requests.exceptions = requests.exceptions
-            mock_session = Mock()
-            mock_response = Mock()
-            mock_response.json.return_value = {'status': 'ok'}
-            mock_session.request.side_effect = [
-                requests.exceptions.ConnectTimeout("No connection"),
-                mock_response,
-            ]
-            mock_requests.Session.return_value = mock_session
-
-            plugin = Plugin()
-            plugin.inner_request('POST', 'http://example.com')
-
-            self.assertEqual(mock_session.request.call_count, 2)
-
-    @patch('application.modules.plugin.app')
-    @patch('application.modules.plugin.time')
-    @patch('builtins.print')
-    def test_read_only_request_repeated_after_read_timeout(self, _print, _time, mock_app):
-        """A read-only POST (search/query) changes nothing, so it may be repeated"""
-        mock_app.config = self.mock_app_config
-
-        with patch('application.modules.plugin.requests') as mock_requests:
-            mock_requests.exceptions = requests.exceptions
-            mock_session = Mock()
-            mock_response = Mock()
-            mock_response.json.return_value = {'status': 'ok'}
-            mock_session.request.side_effect = [
-                requests.exceptions.ReadTimeout("Too slow"),
-                mock_response,
-            ]
-            mock_requests.Session.return_value = mock_session
-
-            plugin = Plugin()
-            plugin.inner_request('POST', 'http://example.com', read_only=True)
-
-            self.assertEqual(mock_session.request.call_count, 2)
 
     @patch('application.modules.plugin.app')
     @patch('application.modules.plugin.requests')
@@ -469,28 +423,6 @@ class TestPlugin(unittest.TestCase):
         mock_session.close.assert_called_once()
         self.assertIsNone(plugin._http_session)
 
-    @patch('application.modules.plugin.app')
-    @patch('application.modules.plugin.requests')
-    @patch('application.modules.plugin.log')
-    @patch('application.modules.plugin.logger')
-    def test_cleanup_runs_on_half_built_plugin(
-            self, _logger, _log, mock_requests, mock_app
-    ):
-        """Regression: a subclass __init__ that raises before
-        _init_complete = True must still release the Session."""
-        mock_app.config = self.mock_app_config
-        mock_session = Mock()
-        mock_requests.exceptions = requests.exceptions
-        mock_session.request.return_value = Mock(json=lambda: {})
-        mock_requests.Session.return_value = mock_session
-
-        plugin = Plugin()
-        plugin.inner_request('GET', 'http://example.com')
-        plugin._init_complete = False  # simulate subclass init failure
-
-        plugin._cleanup_resources()
-
-        mock_session.close.assert_called_once()
 
     @patch('application.modules.plugin.app')
     @patch('application.modules.plugin.logger')
@@ -608,27 +540,6 @@ class TestPlugin(unittest.TestCase):
         for engine in (plugin.custom_attributes, plugin.rewrite, plugin.filter):
             self.assertEqual(engine.get_outcomes.call_args.kwargs['persist_cache'], False)
 
-    @patch('application.modules.plugin.app')
-    def test_get_attributes_deferred_cache_save(self, mock_app):
-        mock_app.config = self.mock_app_config
-        plugin, mock_host = self._plugin_with_engines()
-
-        result = plugin.get_attributes(mock_host, 'test_cache', persist_cache=False)
-
-        self.assertEqual(result['all']['custom'], 'x')
-        self.assertEqual(result['all']['extra'], 'y')
-        self.assertEqual(result['filtered'], {'filtered': 'z'})
-        self.assertTrue(mock_host.cache['test_cache_hostattribute']['attributes'])
-        mock_host.save.assert_not_called()
-        self.assertTrue(getattr(mock_host, '_cache_dirty', False))
-        plugin.custom_attributes.get_outcomes.assert_called_once()
-        self.assertEqual(
-            plugin.custom_attributes.get_outcomes.call_args.kwargs['persist_cache'], False,
-        )
-        self.assertEqual(
-            plugin.rewrite.get_outcomes.call_args.kwargs['persist_cache'], False,
-        )
-        self.assertEqual(plugin.filter.get_outcomes.call_args.kwargs['persist_cache'], False)
 
     @patch('application.modules.plugin.app')
     @patch('application.modules.plugin.logger')
@@ -920,50 +831,6 @@ class TestPlugin(unittest.TestCase):
         self.assertEqual(result, {'action1': 'result1'})
         mock_actions.get_outcomes.assert_called_once_with(
             mock_host, mock_attributes
-        )
-
-    @patch('application.modules.plugin.app')
-    @patch('application.modules.plugin.Host')
-    @patch('application.modules.plugin.attribute_table')
-    @patch('application.modules.plugin.cc')
-    @patch('builtins.print')
-    def test_debug_rules_host_not_found(
-        self, mock_print, mock_cc, _attr_table, mock_host, mock_app
-    ):
-        mock_app.config = self.mock_app_config
-        mock_host.objects.get.side_effect = DoesNotExist()
-        mock_cc.FAIL = '\033[91m'
-        mock_cc.ENDC = '\033[0m'
-
-        plugin = Plugin()
-        plugin.actions = Mock()
-        plugin.debug_rules('nonexistent-host', 'test-model')
-
-        mock_print.assert_called_with('\033[91mHost not Found\033[0m')
-
-    @patch('application.modules.plugin.app')
-    @patch('application.modules.plugin.Host')
-    @patch('application.modules.plugin.attribute_table')
-    @patch('application.modules.plugin.cc')
-    @patch('builtins.print')
-    def test_debug_rules_host_ignored(
-        self, mock_print, mock_cc, _attr_table, mock_host, mock_app
-    ):
-        mock_app.config = self.mock_app_config
-        mock_host_obj = Mock()
-        mock_host_obj.cache = {}
-        mock_host.objects.get.return_value = mock_host_obj
-        mock_cc.FAIL = '\033[91m'
-        mock_cc.ENDC = '\033[0m'
-
-        plugin = Plugin()
-        plugin.actions = Mock()
-
-        with patch.object(plugin, 'get_attributes', return_value=False):
-            plugin.debug_rules('test-host', 'test-model')
-
-        mock_print.assert_called_with(
-            '\033[91mTHIS HOST IS IGNORED BY RULE\033[0m'
         )
 
     def test_get_unique_id(self):

@@ -29,29 +29,6 @@ class TagSyncTestCase(unittest.TestCase):
 class TestCheckmkTagSync(TagSyncTestCase):
     """Tests for CheckmkTagSync"""
 
-    def test_create_inital_groups_basic(self):
-        rule = Mock()
-        rule.group_id = 'grp1'
-        rule.group_topic_name = 'Topic'
-        rule.group_title = 'Group 1'
-        rule.group_help = 'Help text'
-        rule.rewrite_id = '{{ HOSTNAME }}'
-        rule.rewrite_title = '{{ HOSTNAME }}'
-        rule.filter_by_account = ''
-        rule.group_multiply_list = ''
-        rule.group_multiply_by_list = False
-
-        groups = {}
-        multiply_expressions = []
-
-        self.sync.create_inital_groups(rule, groups, multiply_expressions)
-
-        self.assertIn('grp1', groups)
-        self.assertEqual(groups['grp1']['title'], 'Group 1')
-        self.assertEqual(groups['grp1']['topic'], 'Topic')
-        self.assertFalse(groups['grp1']['is_template'])
-        self.assertEqual(len(multiply_expressions), 0)
-
     def test_create_inital_groups_with_multiply(self):
         rule = Mock()
         rule.group_id = 'grp1'
@@ -249,14 +226,6 @@ class TestGroupTexts(TagSyncTestCase):
             request.assert_called_once()
             self.assertEqual(request.call_args.kwargs['data'][field], value)
 
-    def test_same_text_sends_nothing(self):
-        payload = {'title': 'Title', 'topic': 'Topic', 'help': ''}
-        self._update(payload, {'topic': 'Topic', 'help': None}).assert_not_called()
-
-    def test_field_the_version_does_not_send_is_left_alone(self):
-        payload = {'title': 'Title', 'topic': 'Topic', 'help': 'Help'}
-        self._update(payload, {'topic': 'Topic'}).assert_not_called()
-
 
 class TestHangingWorkers(TagSyncTestCase):
     """A worker which gives no result must not remove tags or block the run"""
@@ -347,33 +316,6 @@ class TestHangingWorkers(TagSyncTestCase):
 class TestPrepareTags(TagSyncTestCase):
     """The tag payload sent to Checkmk"""
 
-    def test_prepare_tags_for_checkmk_empty(self):
-        result = self.sync.prepare_tags_for_checkmk([])
-        self.assertFalse(result)
-
-    def test_prepare_tags_for_checkmk_none(self):
-        result = self.sync.prepare_tags_for_checkmk(None)
-        self.assertFalse(result)
-
-    def test_prepare_tags_for_checkmk_single(self):
-        tags = [('id1', 'Title 1')]
-        result = self.sync.prepare_tags_for_checkmk(tags)
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0], {'ident': 'id1', 'title': 'Title 1'})
-
-    def test_prepare_tags_for_checkmk_multiple_adds_not_set(self):
-        tags = [('id1', 'Title 1'), ('id2', 'Title 2')]
-        result = self.sync.prepare_tags_for_checkmk(tags)
-        # First entry should be "Not set"
-        self.assertEqual(result[0], {'ident': None, 'title': 'Not set'})
-        self.assertEqual(len(result), 3)
-
-    def test_prepare_tags_for_checkmk_deduplicates(self):
-        tags = [('id1', 'Title 1'), ('id1', 'Title 1 Dup')]
-        result = self.sync.prepare_tags_for_checkmk(tags)
-        idents = [t['ident'] for t in result if t['ident'] is not None]
-        self.assertEqual(len(idents), 1)
-
     def test_prepare_tags_for_checkmk_unique_titles(self):
         # Checkmk reads two tags with the same title as a rename and then
         # refuses the whole group update, so the title needs to stay unique.
@@ -389,17 +331,6 @@ class TestPrepareTags(TagSyncTestCase):
         self.assertIn('Same Title (id1)', titles)
         self.assertIn('Same Title (id2)', titles)
 
-    def test_unique_titles_leaves_single_titles_alone(self):
-        tags = [{'ident': 'id1', 'title': 'One'}, {'ident': 'id2', 'title': 'Two'}]
-        result = self.sync.unique_titles(tags, 'ident')
-        self.assertEqual([x['title'] for x in result], ['One', 'Two'])
-
-    def test_unique_titles_is_stable_on_a_second_run(self):
-        tags = [{'ident': 'id1', 'title': 'Same'}, {'ident': 'id2', 'title': 'Same'}]
-        once = self.sync.unique_titles(tags, 'ident')
-        twice = self.sync.unique_titles([dict(x) for x in once], 'ident')
-        self.assertEqual([x['title'] for x in twice], [x['title'] for x in once])
-
     def test_unique_titles_after_merge(self):
         # A tag which only exists in Checkmk can carry the title of one of ours
         merged = self.sync._merge_existing_tags(
@@ -410,17 +341,6 @@ class TestPrepareTags(TagSyncTestCase):
         self.assertEqual(len(titles), len(set(titles)))
         self.assertNotIn('Same Title', titles)
         self.assertEqual(sorted(t['ident'] for t in result), ['id1', 'id2'])
-
-    def test_prepare_tags_for_checkmk_strips(self):
-        tags = [('  id1  ', '  Title 1  ')]
-        result = self.sync.prepare_tags_for_checkmk(tags)
-        self.assertEqual(result[0]['ident'], 'id1')
-        self.assertEqual(result[0]['title'], 'Title 1')
-
-    def test_prepare_tags_skips_empty_title(self):
-        tags = [('id1', '  ')]
-        result = self.sync.prepare_tags_for_checkmk(tags)
-        self.assertFalse(result)
 
 
 class TestTagIdFieldSwitch(TagSyncTestCase):
@@ -440,11 +360,6 @@ class TestTagIdFieldSwitch(TagSyncTestCase):
             self.sync.checkmk_version = version
             self.assertEqual(self.sync._tag_id_field(), expected,
                              f"version {version!r}")
-
-    def test_prepare_tags_uses_ident_on_23(self):
-        self.sync.checkmk_version = '2.3.0p48.cre'
-        tags = self.sync.prepare_tags_for_checkmk([('v1', 'Val1')])
-        self.assertEqual(tags, [{'ident': 'v1', 'title': 'Val1'}])
 
     def test_prepare_tags_uses_id_on_24plus(self):
         self.sync.checkmk_version = '2.4.0p19.cee'

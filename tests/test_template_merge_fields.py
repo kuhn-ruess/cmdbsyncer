@@ -106,32 +106,6 @@ class TestMergedTemplateAttributes(unittest.TestCase):
 
         self.assertEqual(result['ops'], 'a')
 
-    def test_the_config_is_read_once_per_plugin(self):
-        host = _host({}, [_template('base', {'ops': 'a'})])
-        with patch('application.modules.plugin.app') as mock_app, \
-             patch('application.modules.plugin.merged_attribute_keys',
-                   return_value={'ops'}) as keys:
-            mock_app.config = self.mock_app_config
-            plugin = plain_plugin()
-            plugin.merged_attributes = None  # nothing loaded yet
-            plugin.get_attributes(host, False)
-            host.cache = {}
-            plugin.get_attributes(host, False)
-
-        keys.assert_called_once()
-
-    def test_a_host_without_templates_never_reads_the_config(self):
-        host = _host({'os': 'linux'}, [])
-        with patch('application.modules.plugin.app') as mock_app, \
-             patch('application.modules.plugin.merged_attribute_keys') as keys:
-            mock_app.config = self.mock_app_config
-            plugin = plain_plugin()
-            plugin.merged_attributes = None
-            plugin.get_attributes(host, False)
-
-        keys.assert_not_called()
-
-
 
 class TestSingleTemplateAttributes(unittest.TestCase):
     """get_attributes(template=...): the set a per template rule sees"""

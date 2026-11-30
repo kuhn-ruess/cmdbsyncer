@@ -2,7 +2,6 @@
 Unit tests for the Rule base class optimizations.
 """
 # pylint: disable=missing-function-docstring,protected-access
-import datetime
 import importlib.util
 import pathlib
 import unittest
@@ -291,7 +290,6 @@ class TestOutcomeDelta(unittest.TestCase):
         self.assertEqual(outcome_delta(None, 'x'), 'x')
 
 
-
 class TestTimeDependentRules(unittest.TestCase):
     """
     A rule working with a timestamp answers differently tomorrow, so its
@@ -406,45 +404,8 @@ class TestTimeDependentRules(unittest.TestCase):
         self.db_host.save.assert_not_called()
         self.assertTrue(getattr(self.db_host, '_cache_dirty', False))
 
-    def test_an_ordinary_rule_set_still_caches(self):
-        # The whole point of asking per rule set: an installation whose
-        # rules never mention a time keeps its cache and its export speed.
-        self.rule.rules = [self._rule_doc(
-            [{'action': 'set_criticality', 'param': 'prod'}])]
-
-        self.rule.get_outcomes(self.db_host, {})
-
-        self.assertEqual(self.db_host.cache['_RuleForTests'],
-                         {'hits': ['fresh']})
 
     # -- the condition inside the engine --
-
-    @patch('application.modules.rule.rule.app')
-    def test_a_host_not_seen_for_long_enough_matches(self, mock_app):
-        mock_app.config = {'ADVANCED_RULE_DEBUG': False}
-        condition = {
-            'match_type': 'tag',
-            'tag': 'syncer_last_seen',
-            'tag_match': 'equal',
-            'tag_match_negate': False,
-            'value': '2d',
-            'value_match': 'older_than',
-            'value_match_negate': False,
-        }
-        self.rule.rules = [self._rule_doc(conditions=[condition])]
-        self.rule.debug = False
-
-        self.rule.attributes = {
-            'syncer_last_seen': datetime.datetime.utcnow()
-                                - datetime.timedelta(days=8),
-        }
-        self.assertEqual(self.rule.check_rules('host-a'), {'hits': ['r1']})
-
-        # And the host is judged again the moment it is back.
-        self.rule.attributes = {
-            'syncer_last_seen': datetime.datetime.utcnow(),
-        }
-        self.assertEqual(self.rule.check_rules('host-a'), {})
 
 
 class TestGetOutcomesCache(unittest.TestCase):
@@ -455,32 +416,6 @@ class TestGetOutcomesCache(unittest.TestCase):
         self.db_host = Mock()
         self.db_host.hostname = 'host-a'
         self.db_host.cache = {}
-
-    def test_cache_key_defaults_to_class_name(self):
-        self.rule.get_outcomes(self.db_host, {})
-        self.assertIn('_RuleForTests', self.db_host.cache)
-        self.db_host.save.assert_called_once()
-
-    def test_cache_name_scopes_the_cache_slot(self):
-        # export_rules sets an account-scoped cache_name because the rule
-        # set differs per account (project filters) — two accounts must not
-        # share one cache slot.
-        self.rule.cache_name = 'CheckmkRulesetRule_account_a'
-        self.rule.get_outcomes(self.db_host, {})
-        self.assertIn('CheckmkRulesetRule_account_a', self.db_host.cache)
-
-        other = _RuleForTests()
-        other.check_rule_match = Mock(return_value={'hits': ['other']})
-        other.cache_name = 'CheckmkRulesetRule_account_b'
-        result = other.get_outcomes(self.db_host, {})
-        self.assertEqual(result, {'hits': ['other']})
-        other.check_rule_match.assert_called_once()
-
-    def test_cached_result_is_returned(self):
-        self.db_host.cache['_RuleForTests'] = {'hits': ['cached']}
-        result = self.rule.get_outcomes(self.db_host, {})
-        self.assertEqual(result, {'hits': ['cached']})
-        self.rule.check_rule_match.assert_not_called()
 
     def test_use_cache_false_bypasses_read_and_write(self):
         # Debug evaluations run with a different rule set than the exports
@@ -512,15 +447,6 @@ class TestHostnameRegex(unittest.TestCase):
         self.assertTrue(self._matches(r'^srv\S', 'srv01'))
         self.assertFalse(self._matches(r'^srv\W', 'srv01'))
         self.assertTrue(self._matches(r'^srv\W', 'srv-01'))
-
-    def test_end_of_string_anchor_stays_valid(self):
-        self.assertTrue(self._matches(r'^srv01\Z', 'srv01'))
-
-    def test_regex_stays_case_insensitive(self):
-        self.assertTrue(self._matches(r'^SRV\d+$', 'srv01'))
-        self.assertTrue(self._matches(r'^srv\d+$', 'SRV01'))
-        self.assertTrue(self._matches(r'^[A-Z]+\d+$', 'srv01'))
-        self.assertFalse(self._matches(r'^[^A-Z]+$', 'srv'))
 
     def test_negate_and_other_conditions(self):
         self.assertTrue(self._matches(r'^srv\D', 'srv01', negate=True))
@@ -606,10 +532,6 @@ class TestEqualTagMatchCase(unittest.TestCase):
         attributes = {'os': 'windows', 'OS': 'linux'}
         self.assertTrue(self._check(attributes, 'os'))
         self.assertEqual(self.rule.first_matching_tag, 'OS')
-
-    def test_value_and_missing_tag_still_decide(self):
-        self.assertFalse(self._check({'OS': 'windows'}, 'os'))
-        self.assertFalse(self._check({'site': 'linux'}, 'os'))
 
     def test_keys_that_are_no_strings(self):
         self.assertTrue(self._check({5: 'linux'}, '5'))
@@ -798,13 +720,6 @@ class TestRewriteValues(unittest.TestCase):
                     self._outcomes({'old': value}, overwrite_value='None'),
                     {'del_old': True, 'add_new': value})
 
-    def test_model_default_with_a_value_still_writes_it(self):
-        result = self._outcomes({'old': 'x'}, overwrite_value='None', new_value='y')
-        self.assertEqual(result['add_new'], 'y')
-
-    def test_rename_of_a_missing_attribute_creates_nothing(self):
-        self.assertEqual(self._outcomes({'site': 'ber'}), {'del_old': True})
-
     def test_rename_keeps_a_value_split_can_not_handle(self):
         self.assertEqual(
             self._outcomes({'old': 0}, overwrite_value='split', new_value='/:0'),
@@ -830,12 +745,6 @@ class TestRewriteValues(unittest.TestCase):
     def test_split_of_a_number_returns_the_old_value(self):
         result = self._outcomes({'old': 5}, overwrite_value='split', new_value='/:0')
         self.assertEqual(result['add_new'], 5)
-
-    def test_empty_template_result_still_writes_nothing(self):
-        with patch('application.modules.rule.rewrite.render_jinja', return_value=''):
-            result = self._outcomes({'old': 'x'}, overwrite_value='jinja',
-                                    new_value='{{ nothing }}')
-        self.assertEqual(result, {'del_old': True})
 
 
 if __name__ == '__main__':

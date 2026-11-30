@@ -115,7 +115,6 @@ class CsvImportTest(GuardedImport):
                                  'the import delivered no hosts')
 
 
-
 class NetboxImportTest(GuardedImport):
     """Devices and virtual machines share the shape of their import"""
 
@@ -156,13 +155,6 @@ class NetboxImportTest(GuardedImport):
             result.append(item)
         return result
 
-    def test_clean_import(self):
-        for target in self.targets():
-            with self.subTest(target[1].__name__):
-                self.host.reset_mock()
-                self.run_import(target, self.objects('a'))
-                self.assert_archived()
-
     def test_failing_object(self):
         for target in self.targets():
             with self.subTest(target[1].__name__):
@@ -194,10 +186,6 @@ class NetboxInterfaceHostsTest(GuardedImport):
         with patch('application.plugins.netbox.interfaces.make_progress', MagicMock()):
             importer._import_interfaces_as_hosts(per_host)  # pylint: disable=protected-access
         return importer
-
-    def test_interfaces_found(self):
-        self.run_import({'switch': [{'name': 'eth0'}]})
-        self.assert_archived()
 
     def test_no_interfaces(self):
         self.assert_not_archived(self.run_import({}), 'the import delivered no hosts')

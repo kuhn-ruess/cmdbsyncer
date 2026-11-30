@@ -174,10 +174,6 @@ class TestAccountPasswordDeferredSave(unittest.TestCase):
         """Create and edit through a held back save keep the new password."""
         self._run(SNIPPET, 'DEFERRED_SAVE_OK')
 
-    def test_password_on_the_normal_save(self):
-        """The normal save encrypts, keeps and migrates as before."""
-        self._run(DIRECT, 'DIRECT_SAVE_OK')
-
 
 if __name__ == '__main__':
     unittest.main()

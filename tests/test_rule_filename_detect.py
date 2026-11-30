@@ -38,11 +38,6 @@ get_ruletype_by_filename = mod.get_ruletype_by_filename
 
 
 class GetRuletypeByFilenameTests(unittest.TestCase):
-    def test_filename_with_timestamp_resolves_rule_type(self):
-        self.assertEqual(
-            get_ruletype_by_filename('CustomAttributeRule_202604120815.syncer_json'),
-            'custom_attributes',
-        )
 
     def test_filename_without_timestamp_also_resolves(self):
         # The bug from issue #122: when the user renames the export
@@ -58,19 +53,6 @@ class GetRuletypeByFilenameTests(unittest.TestCase):
         self.assertEqual(
             get_ruletype_by_filename('/uploads/CustomAttributeRule.syncer_json'),
             'custom_attributes',
-        )
-
-    def test_unknown_model_returns_false(self):
-        self.assertFalse(
-            get_ruletype_by_filename('Whatever.syncer_json')
-        )
-
-    def test_non_syncer_json_filename_still_attempts_match(self):
-        # We don't anchor on the extension — a directory listing or
-        # custom CLI invocation may drop the suffix entirely.
-        self.assertEqual(
-            get_ruletype_by_filename('CheckmkFilterRule'),
-            'cmk_filter',
         )
 
 

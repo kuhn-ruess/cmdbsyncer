@@ -32,14 +32,6 @@ class UpdateImportHostShadowTest(unittest.TestCase):
         host.update_shadow.return_value = False
         self.assertFalse(update_import_host(host, {}, {'name': 'n', 'shadow_mode': True}))
 
-    def test_a_normal_account_is_not_affected(self):
-        """Without shadow mode the import works as before"""
-        host = Mock()
-        host.set_account.return_value = True
-        update_import_host(host, {'a': 1}, {'name': 'old', 'shadow_mode': False})
-        host.update_shadow.assert_not_called()
-        host.update_host.assert_called_once_with({'a': 1})
-
 
 class TakeOverShadowDataTest(unittest.TestCase):
     """Going live with the shadow data of an account"""

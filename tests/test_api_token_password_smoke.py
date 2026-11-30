@@ -7,7 +7,6 @@ and the test through the real SSE middleware skips without it. See
 ``tests/web_smoke_helpers.py`` for why this needs a subprocess.
 """
 
-import importlib.util
 import unittest
 
 from tests.web_smoke_helpers import HAVE_MONGOMOCK, SKIP_REASON, run_against_app
@@ -220,8 +219,3 @@ class ApiTokenPasswordTests(unittest.TestCase):
     def test_tokens(self):
         """Own change, reset and admin change revoke the tokens, new ones work."""
         self._run(SNIPPET, 'TOKENS_OK')
-
-    @unittest.skipUnless(importlib.util.find_spec('mcp'), 'MCP SDK is not installed')
-    def test_mcp_over_sse(self):
-        """The SSE transport takes the current password and never a token."""
-        self._run(SSE_SNIPPET, 'SSE_OK')

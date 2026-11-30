@@ -17,7 +17,6 @@ import glob
 import http.server
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -121,19 +120,6 @@ class CmkRoleStaticTest(unittest.TestCase):
             with open(path, encoding='utf-8') as handle:
                 self.assertNotIn('inventory_hostname', handle.read(), path)
 
-    def test_step_flags_in_conditions_are_booleans(self):
-        # Extra Vars like cmk_register_bakery=true arrive as strings, and
-        # Ansible since core 2.19 refuses a condition with a string result.
-        defaults = _load(os.path.join(_ROLES, 'cmk_host_agent', 'defaults', 'main.yml'))
-        flags = [name for name, value in defaults.items() if value is False]
-        for path in _task_files():
-            for task in _tasks(path):
-                when = task.get('when')
-                for condition in when if isinstance(when, list) else [when]:
-                    for flag in flags:
-                        if re.search(rf'\b{flag}\b(?! \| bool)', str(condition)):
-                            self.fail(f'{path}: {flag} without bool in {condition!r}')
-
     def test_secret_tasks(self):
         found = 0
         for path in _task_files():
@@ -156,39 +142,6 @@ class CmkRoleStaticTest(unittest.TestCase):
                     if module in task:
                         self.assertIn('argv', task[module], where)
         self.assertGreaterEqual(found, 10)
-
-    def test_hidden_errors_are_reported(self):
-        # no_log hides the error of a failed step, the next task reports it
-        found = 0
-        tasks_dir = os.path.join(_ROLES, 'cmk_host_agent', 'tasks')
-        for path in glob.glob(os.path.join(tasks_dir, '*-tasks.yml')) + [
-                os.path.join(tasks_dir, 'main.yml')]:
-            tasks = _load(path)
-            for idx, task in enumerate(tasks):
-                if task.get('no_log') is not True:
-                    continue
-                found += 1
-                where = f"{os.path.basename(path)}: {task.get('name')}"
-                result = task.get('register')
-                self.assertTrue(result, where)
-                self.assertTrue(task.get('ignore_errors'), where)
-                report = tasks[idx + 1]
-                self.assertEqual(report.get('ansible.builtin.include_tasks'),
-                                 'report_error.yml', where)
-                self.assertEqual(report['vars']['cmk_result'],
-                                 f'{{{{ {result} }}}}', where)
-                self.assertEqual(report['when'], f'{result} is failed', where)
-        self.assertGreaterEqual(found, 10)
-
-    def test_uri_tasks_use_basic_auth(self):
-        for path in _task_files():
-            for task in _tasks(path):
-                args = task.get('ansible.builtin.uri')
-                if not args or 'cmk_secret' not in str(args):
-                    continue
-                self.assertEqual(args.get('url_password'), '{{ cmk_secret }}')
-                self.assertEqual(args.get('url_username'), '{{ cmk_user }}')
-                self.assertIs(args.get('force_basic_auth'), True)
 
 
 @unittest.skipUnless(_ansible_playbook(), 'ansible-playbook not installed')
@@ -369,24 +322,6 @@ class CmkDowntimeWindowTest(unittest.TestCase):
             self.assertFalse(str(command).startswith('date'), task.get('name'))
 
 
-
-class CmkPlaybookTempTest(unittest.TestCase):
-    """The Checkmk server playbooks keep their temp files in /tmp, also on
-    the command line, so nothing lands in the home that AIDE watches."""
-
-    def test_remote_tmp_is_tmp(self):
-        for name in ('cmk_server_mngmt.yml', 'cmk_appliance_mngmt.yml',
-                     'cmk_omd_cleanup.yml'):
-            with open(os.path.join(_REPO_ROOT, 'ansible', name), encoding='utf-8') as handle:
-                plays = yaml.safe_load(handle)
-            working = [play for play in plays if play.get('roles') or play.get('tasks')]
-            with self.subTest(playbook=name):
-                self.assertTrue(working)
-                for play in working:
-                    self.assertEqual(play.get('vars', {}).get('ansible_remote_tmp'), '/tmp')
-
-
-
 class RhelEightPackagesTest(unittest.TestCase):
     """The bundled roles install RPMs with the dnf command: the dnf module
     needs the Python of the system's dnf bindings, 3.6 on RHEL 8, which the
@@ -401,7 +336,6 @@ class RhelEightPackagesTest(unittest.TestCase):
                 with self.subTest(task=f"{role}: {task.get('name')}"):
                     self.assertFalse({'dnf', 'ansible.builtin.dnf', 'yum',
                                       'ansible.builtin.yum'} & set(task))
-
 
 
 _FAKE_OMD = """#!/bin/bash

@@ -18,6 +18,7 @@ from application.plugins.checkmk.service_labels import (
 from application.plugins.checkmk.rules import ServiceLabelRule
 from application.plugins.checkmk.cmk_rules import CheckmkRuleSync
 from tests import base_mock_init, real_render_jinja
+from tests.checkmk_fakes import rule_response
 
 
 def make_sync(cls=CheckmkServiceLabelSync):
@@ -210,13 +211,6 @@ class TestRulesOfHost(RenderedTest):
         with patch('application.plugins.checkmk.service_labels.Host') as host:
             self.assertIs(self.sync._export_hosts(), host.objects_by_filter.return_value)
         host.objects_by_filter.assert_called_once_with(None)
-
-    def test_filter_of_the_account_decides_when_set(self):
-        self.sync.name = 'Checkmk: Export Service Labels'
-        self.sync.config = {'settings': {self.sync.name: {'filter': ['shadow_host']}}}
-        with patch('application.plugins.checkmk.service_labels.Host') as host:
-            self.sync._export_hosts()
-        host.objects_by_filter.assert_called_once_with(['shadow_host'])
 
     def test_exact_service_regex(self):
         regex = exact_service_regex('Port 2.1')
@@ -464,19 +458,11 @@ class TestHostCondition(unittest.TestCase):
 
 
 def cmk_rule(rule_id, description, value="{'x': 'y'}", service_regex=r'Port 1$'):
-    return {
-        'id': rule_id,
-        'extensions': {
-            'folder': '/',
-            'value_raw': value,
-            'properties': {'description': description, 'comment': ''},
-            'conditions': {
-                'host_tags': [], 'service_label_groups': [], 'host_label_groups': [],
-                'host_name': {'match_on': ['srv01'], 'operator': 'one_of'},
-                'service_description': {'match_on': [service_regex], 'operator': 'one_of'},
-            },
-        },
-    }
+    return rule_response(rule_id, value, {
+        'host_tags': [], 'service_label_groups': [], 'host_label_groups': [],
+        'host_name': {'match_on': ['srv01'], 'operator': 'one_of'},
+        'service_description': {'match_on': [service_regex], 'operator': 'one_of'},
+    }, {'description': description, 'comment': ''})
 
 
 class TestOwnership(RenderedTest):

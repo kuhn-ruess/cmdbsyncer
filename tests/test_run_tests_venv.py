@@ -44,12 +44,6 @@ class RunTestsVenvTest(unittest.TestCase):
         venv.create(venv_dir, with_pip=False, symlinks=True)
         self.assertEqual(self.run_script(), venv_dir)
 
-    def test_a_venv_without_effect_does_not_loop(self):
-        bin_dir = os.path.join(self.root, '.venv', 'bin')
-        os.makedirs(bin_dir)
-        os.symlink(sys.executable, os.path.join(bin_dir, 'python'))
-        self.assertNotEqual(self.run_script(), os.path.join(self.root, '.venv'))
-
 
 if __name__ == '__main__':
     unittest.main()

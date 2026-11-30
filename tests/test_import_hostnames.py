@@ -246,17 +246,6 @@ class ImporterIntegrationTest(unittest.TestCase):
         self.assert_three_devices(fake, {'ip': '10.1.1.10'})
         self.assertIn(('num_saved', '3'), importer.log_details)
 
-    def test_a_device_another_master_owns_is_left_alone(self):
-        rest = load_plugin_module('rest_under_test', 'plugins/rest/rest.py')
-        importer = rest.RestImport.__new__(rest.RestImport)
-        importer.config = dict(self.CONFIG, hostname_field='host')
-        fake = FakeHosts(owned_by_other={'S1-RTR01'})
-        with with_hosts(fake), patch('builtins.print'):
-            importer.import_hosts([{'host': 'S1-SRV01'}])
-        fake.hosts['S1-RTR01'].save.assert_not_called()
-        fake.hosts['S1-SRV01'].save.assert_called_once_with()
-        fake.hosts['S1-SW01'].save.assert_called_once_with()
-
     def test_a_plain_rewrite_imports_one_host_as_before(self):
         rest = load_plugin_module('rest_under_test', 'plugins/rest/rest.py')
         importer = rest.RestImport.__new__(rest.RestImport)

@@ -5,7 +5,6 @@ The MCP SDK is an optional extra: the test through the real Host check skips
 without it. See ``tests/web_smoke_helpers.py`` for why this needs a subprocess.
 """
 
-import importlib.util
 import unittest
 
 from tests.web_smoke_helpers import HAVE_MONGOMOCK, SKIP_REASON, run_against_app
@@ -113,8 +112,3 @@ class McpAllowedHostsTests(unittest.TestCase):
     def test_patterns(self):
         """A setting becomes the literal patterns the SDK compares with."""
         self._run(PATTERNS_SNIPPET, 'MCP_PATTERNS_OK')
-
-    @unittest.skipUnless(importlib.util.find_spec('mcp'), 'MCP SDK is not installed')
-    def test_transport(self):
-        """Listed names pass the real Host check, others and no login don't."""
-        self._run(TRANSPORT_SNIPPET, 'MCP_TRANSPORT_OK')

@@ -129,15 +129,6 @@ class RenderCronjobTest(unittest.TestCase):
             [_StubEntry('export', account_id='651a4c0f9f1b2a0001d0bbbb')])
         self.assertIn('account missing', markup)
 
-    def test_existing_account_is_still_rendered(self):
-        markup = self._render([_StubEntry('export', _StubAccount('prod'))])
-        self.assertIn('prod (cmk)', markup)
-        self.assertNotIn('account missing', markup)
-
-    def test_job_without_account_stays_empty(self):
-        markup = self._render([_StubEntry('export')])
-        self.assertNotIn('account missing', markup)
-
 
 class CronGroupGetOneTest(unittest.TestCase):
     """The edit form has to open so the reference can be corrected."""

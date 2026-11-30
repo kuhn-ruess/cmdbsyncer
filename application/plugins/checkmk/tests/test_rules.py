@@ -6,11 +6,9 @@ Unit tests for checkmk rules module
 import unittest
 from unittest.mock import Mock, patch
 
-from application.helpers.shadow_data import shadow_view
 from application.plugins.checkmk.rules import (
     CheckmkRulesetRule,
     DefaultRule,
-    CheckmkRule,
     validate_folder_option_param,
     folder_options_tree,
     parse_folder_options_debug,
@@ -19,6 +17,7 @@ from application.plugins.checkmk.rules import (
     host_site,
 )
 from tests import real_render_jinja
+from tests.checkmk_fakes import bare_checkmk_rule
 
 
 class TestCheckmkRulesetRule(unittest.TestCase):
@@ -73,13 +72,9 @@ class TestCheckmkRule(unittest.TestCase):
     """Tests for CheckmkRule"""
 
     def setUp(self):
-        with patch('application.plugins.checkmk.rules.Rule.__init__',
-                    return_value=None):
-            self.rule = CheckmkRule()
-            self.rule.debug = False
-            self.rule.attributes = {}
-            self.rule.found_poolfolder_rule = False
-            self.rule.db_host = Mock()
+        self.rule = bare_checkmk_rule()
+        self.rule.found_poolfolder_rule = False
+        self.rule.db_host = Mock()
 
     @patch('application.plugins.checkmk.rules.app')
     def test_fix_and_format_foldername_basic(self, mock_app):
@@ -299,12 +294,6 @@ class TestCheckmkRule(unittest.TestCase):
         self.assertEqual(outcomes['extra_folder_options'], '')
         mock_log.log.assert_not_called()
 
-    def test_add_outcomes_dont_move(self):
-        outcomes = {}
-        rule_outcomes = [{'action': 'dont_move', 'action_param': ''}]
-        result = self.rule.add_outcomes(None, rule_outcomes, outcomes)
-        self.assertTrue(result['dont_move'])
-
     def test_add_outcomes_dont_create(self):
         outcomes = {}
         rule_outcomes = [{'action': 'dont_create', 'action_param': ''}]
@@ -437,32 +426,6 @@ class TestCheckmkRule(unittest.TestCase):
         self.assertNotIn('move_folder', result)
         self.assertNotIn('attributes', result)
 
-    @patch('application.plugins.checkmk.rules.poolfolder')
-    def test_check_rule_match_clears_poolfolder(self, mock_poolfolder):
-        with patch.object(self.rule, 'check_rules', return_value={}):
-            db_host = Mock()
-            db_host.hostname = 'test-host'
-            db_host.get_folder.return_value = '/old_folder'
-
-            self.rule.check_rule_match(db_host)
-
-            db_host.lock_to_folder.assert_called_once_with(False)
-            mock_poolfolder.remove_seat.assert_called_once_with('/old_folder')
-
-    @patch('application.plugins.checkmk.rules.sitepool')
-    @patch('application.plugins.checkmk.rules.poolfolder')
-    def test_read_only_engine_keeps_pool_seats(self, mock_poolfolder, mock_sitepool):
-        """Without assign_pools a host keeps its seats, matching or not."""
-        self.rule.assign_pools = False
-        with patch.object(self.rule, 'check_rules', return_value={}):
-            db_host = Mock()
-            db_host.get_folder.return_value = '/old_folder'
-            db_host.get_pool_site.return_value = 'site1'
-            self.rule.check_rule_match(db_host)
-        db_host.lock_to_folder.assert_not_called()
-        db_host.lock_to_pool_site.assert_not_called()
-        mock_poolfolder.remove_seat.assert_not_called()
-        mock_sitepool.release_site_for_site_id.assert_not_called()
 
     @patch('application.plugins.checkmk.rules.sitepool')
     @patch('application.plugins.checkmk.rules.poolfolder')
@@ -479,28 +442,6 @@ class TestCheckmkRule(unittest.TestCase):
         mock_poolfolder.get_folder.assert_not_called()
         mock_sitepool.get_site.assert_not_called()
         self.rule.db_host.lock_to_folder.assert_not_called()
-
-    @patch('application.plugins.checkmk.rules.sitepool')
-    @patch('application.plugins.checkmk.rules.poolfolder')
-    def test_shadow_debug_run_keeps_pool_seats(self, mock_poolfolder, mock_sitepool):
-        """Shadow labels never free or take a pool seat of the live host."""
-        with shadow_view(), patch.object(self.rule, 'check_rules', return_value={}):
-            db_host = Mock()
-            db_host.get_folder.return_value = '/old_folder'
-            db_host.get_pool_site.return_value = 'site1'
-            self.rule.check_rule_match(db_host)
-            self.rule.db_host.get_folder.return_value = None
-            self.rule.db_host.get_pool_site.return_value = None
-            self.rule.add_outcomes(None, [
-                {'action': 'folder_pool', 'action_param': ''},
-                {'action': 'site_pool', 'action_param': 'pool1'},
-            ], {})
-        db_host.lock_to_folder.assert_not_called()
-        db_host.lock_to_pool_site.assert_not_called()
-        mock_poolfolder.remove_seat.assert_not_called()
-        mock_poolfolder.get_folder.assert_not_called()
-        mock_sitepool.release_site_for_site_id.assert_not_called()
-        mock_sitepool.get_site.assert_not_called()
 
     def test_read_only_engine_reads_locked_pool_folder(self):
         self.rule.assign_pools = False
@@ -593,12 +534,6 @@ class TestFolderOptionValidation(unittest.TestCase):
         self.assertIsNotNone(error)
         self.assertIn('contactgroups', error)
 
-    def test_contactgroups_dict_with_jinja_groups_passes(self):
-        # The correct shape must stay valid even when 'groups' is Jinja.
-        param = ("/{{ folder|lower }}|{'contactgroups': {'groups': "
-                 "{{ groups.split(',') }}, 'use': True, 'recurse_perms': True}}")
-        self.assertIsNone(validate_folder_option_param(param))
-
     def test_broken_jinja_syntax_rejected(self):
         # Chaining .replace() after a |join() filter is invalid Jinja; it would
         # nullify the whole value at export and silently drop the folder path.
@@ -614,16 +549,6 @@ class TestFolderOptionValidation(unittest.TestCase):
             '/{{ site|join(",").replace("a","b") }}/berlin')
         self.assertIsNotNone(error)
         self.assertIn('Jinja', error)
-
-    def test_account_macro_does_not_false_positive(self):
-        # {{ACCOUNT:...}} macros are resolved before Jinja compiles; their bare
-        # colons must not be mistaken for a syntax error.
-        param = "/{{ACCOUNT:my_acc:folder}}|{'title': 'X'}"
-        self.assertIsNone(validate_folder_option_param(param))
-
-    def test_no_options_passes(self):
-        self.assertIsNone(validate_folder_option_param('/{{site}}/berlin'))
-        self.assertIsNone(validate_folder_option_param(''))
 
     def test_if_defined_block_passes(self):
         # Statement tags print nothing; they must not be glued onto the

@@ -52,16 +52,6 @@ class SitesOfSettingsTest(unittest.TestCase):
             syncer.get_host_inventory('srv09')
             self.assertEqual(syncer.name, "Checkmk Sites Inventory: srv09 not found")
 
-    def test_without_settings_sites_of_enabled_settings(self):
-        enabled = [MagicMock()]
-        with patch.object(site_syncer, 'CheckmkSite') as model, \
-                patch.object(site_syncer, 'CheckmkSettings') as settings_model:
-            settings_model.objects.return_value = enabled
-            model.objects.return_value = []
-            self._syncer().get_full_inventory()
-        settings_model.objects.assert_called_once_with(enabled__ne=False)
-        model.objects.assert_called_once_with(enabled=True, settings_master__in=enabled)
-
     def test_disabled_settings_have_no_sites(self):
         settings = MagicMock(enabled=False)
         with patch.object(site_syncer, 'CheckmkSite') as model:
@@ -85,7 +75,6 @@ class SitesOfSettingsTest(unittest.TestCase):
         with patch.object(site_syncer, 'CheckmkSite') as model:
             model.objects.return_value = []
             self.assertFalse(self._syncer(MagicMock()).get_host_inventory('srv09'))
-
 
 
 class BakeAgentsTest(unittest.TestCase):

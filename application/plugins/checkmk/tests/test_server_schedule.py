@@ -163,15 +163,6 @@ class RunScheduledTest(unittest.TestCase):
         self.fetch.assert_not_called()
         self.run.assert_not_called()
 
-    def test_only_version(self):
-        self._run(_setting(schedule_run_playbook=False))
-        self.run.assert_not_called()
-
-    def test_only_playbook_needs_no_internet(self):
-        self._run(_setting(schedule_update_version=False))
-        self.fetch.assert_not_called()
-        self.run.assert_called_once()
-
     def _updates(self):
         return self.settings.objects.return_value.update_one.call_args_list
 

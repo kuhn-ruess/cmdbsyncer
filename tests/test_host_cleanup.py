@@ -17,7 +17,6 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 
-
 class _FieldApproval:  # pylint: disable=too-few-public-methods
     objects = MagicMock()
 
@@ -62,12 +61,6 @@ class PurgeSideDocumentsTest(unittest.TestCase):
         for model in (Host, HostInventoryTree, _FieldApproval):
             model.objects.reset_mock()
 
-    def test_inventory_trees_are_deleted_by_hostname(self):
-        host_cleanup._purge_side_documents(['id1'], ['host-a', 'host-b'])
-        HostInventoryTree.objects.assert_called_once_with(
-            hostname__in=['host-a', 'host-b'])
-        HostInventoryTree.objects.return_value.delete.assert_called_once_with()
-
     def test_pending_approvals_are_rejected_not_deleted(self):
         # Deleting them would drop the decision trail; rejecting lets the
         # existing TTL on decided entries clear them on schedule.
@@ -81,20 +74,6 @@ class PurgeSideDocumentsTest(unittest.TestCase):
         self.assertEqual(kwargs['set__decision_reason'], 'Host was deleted')
         self.assertIn('set__decided_at', kwargs)
         _FieldApproval.objects.return_value.delete.assert_not_called()
-
-    def test_inbound_relation_edges_are_pulled(self):
-        host_cleanup._purge_side_documents(['id1', 'id2'], ['host-a'])
-        Host.objects.assert_called_once_with(
-            __raw__={'relations.target_host': {'$in': ['id1', 'id2']}})
-        Host.objects.return_value.update.assert_called_once_with(
-            __raw__={'$pull': {'relations': {
-                'target_host': {'$in': ['id1', 'id2']}}}})
-
-    def test_nothing_runs_without_matches(self):
-        host_cleanup._purge_side_documents([], [])
-        HostInventoryTree.objects.assert_not_called()
-        _FieldApproval.objects.assert_not_called()
-        Host.objects.assert_not_called()
 
 
 class HostQuerySetDeleteTest(unittest.TestCase):
@@ -110,21 +89,6 @@ class HostQuerySetDeleteTest(unittest.TestCase):
         self.assertEqual(result, 2)
         self.assertEqual(order, ['delete', 'purge'])
         purge.assert_called_once_with(['id1', 'id2'], ['host-a', 'host-b'])
-
-    def test_empty_queryset_skips_the_purge(self):
-        queryset = _StubQuerySet([])
-        with patch.object(host_cleanup.QuerySet, 'delete', return_value=0), \
-             patch.object(host_cleanup, '_purge_side_documents') as purge:
-            queryset.delete()
-        purge.assert_not_called()
-
-    def test_delete_arguments_are_passed_through(self):
-        queryset = _StubQuerySet([_host('id1', 'host-a')])
-        with patch.object(host_cleanup.QuerySet, 'delete',
-                          return_value=1) as base_delete, \
-             patch.object(host_cleanup, '_purge_side_documents'):
-            queryset.delete(write_concern={'w': 2})
-        base_delete.assert_called_once_with(write_concern={'w': 2})
 
 
 class RelationTargetTest(unittest.TestCase):

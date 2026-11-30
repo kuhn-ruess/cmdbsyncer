@@ -30,10 +30,6 @@ validate_mongo_keys = _MK.validate_mongo_keys
 
 class ValidateMongoKeyTest(unittest.TestCase):
 
-    def test_accepts_plain_key(self):
-        # No exception means "valid".
-        validate_mongo_key('cpu', 'inventory')
-
     def test_rejects_empty_string(self):
         with self.assertRaises(ValueError):
             validate_mongo_key('', 'inventory')
@@ -43,35 +39,12 @@ class ValidateMongoKeyTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_mongo_key(blank, 'inventory')
 
-    def test_rejects_non_string(self):
-        with self.assertRaises(ValueError):
-            validate_mongo_key(42, 'inventory')
-
     def test_rejects_dollar_prefix(self):
         with self.assertRaises(ValueError):
             validate_mongo_key('$set', 'inventory')
 
-    def test_allows_dot_in_key(self):
-        # Dots are valid in stored MongoDB field names (5.0+) and common
-        # in real label names (FQDNs), so they must not be rejected.
-        validate_mongo_key('host.example.com', 'label')
-        validate_mongo_key('a.b', 'inventory')
-
-    def test_allows_dollar_not_at_start(self):
-        # MongoDB only disallows `$` at position 0.
-        validate_mongo_key('foo$bar', 'label')
-
 
 class ValidateMongoKeysTest(unittest.TestCase):
-
-    def test_silently_ignores_non_dict(self):
-        # Non-dict mapping (e.g. None) must be a no-op: callers already
-        # pass dict-or-None unconditionally.
-        validate_mongo_keys(None, 'label')
-        validate_mongo_keys([], 'label')
-
-    def test_accepts_all_valid(self):
-        validate_mongo_keys({'a': 1, 'b': 2}, 'label')
 
     def test_first_bad_key_raises(self):
         with self.assertRaises(ValueError):

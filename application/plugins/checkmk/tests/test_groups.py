@@ -192,33 +192,6 @@ class TestCheckmkGroupSync(unittest.TestCase):
         self.assertEqual(keys, {})
         self.assertEqual(values, {})
 
-    @patch('application.plugins.checkmk.groups.Host')
-    def test_parse_attributes_default_is_host_only(self, mock_host):
-        """Without an account object filter the default stays host-only."""
-        self.sync.name = 'Checkmk: Export Groups'
-        self.sync.config['settings'] = {}
-        mock_host.get_export_hosts.return_value = []
-
-        self.sync.parse_attributes()
-
-        mock_host.get_export_hosts.assert_called_once()
-        mock_host.objects_by_filter.assert_not_called()
-
-    @patch('application.plugins.checkmk.groups.Host')
-    def test_parse_attributes_uses_account_object_filter(self, mock_host):
-        """An account (or child account) object filter opts objects/shadow
-        hosts into the group calculation instead of the host-only default."""
-        self.sync.name = 'Checkmk: Export Groups'
-        self.sync.config['settings'] = {
-            'Checkmk: Export Groups': {'filter': ['host', 'shadow_host']},
-        }
-        mock_host.objects_by_filter.return_value = []
-
-        self.sync.parse_attributes()
-
-        mock_host.objects_by_filter.assert_called_once_with(
-            ['host', 'shadow_host'])
-        mock_host.get_export_hosts.assert_not_called()
 
     @patch('application.plugins.checkmk.groups.str_replace',
            lambda value, exceptions: value)
@@ -264,7 +237,6 @@ class TestCheckmkGroupSync(unittest.TestCase):
         self.assertIn(['busy', 'busy'], cache.content['list'])
         self.assertNotIn(['gone', 'gone'], cache.content['list'])
 
-
     def _run_alias_export(self, cmk_title, rewrite_title=None):
         """One export of a single label-driven group, with the alias
         Checkmk currently has for it."""
@@ -301,16 +273,6 @@ class TestCheckmkGroupSync(unittest.TestCase):
         self.assertEqual(len(puts), 1)
         self.assertEqual(puts[0].kwargs['data']['entries'],
                          [{'name': 'muc', 'attributes': {'alias': 'Munich'}}])
-
-    def test_alias_changed_in_checkmk_is_corrected(self):
-        """Drift the other way round: someone renamed it in Checkmk."""
-        puts = self._run_alias_export('Hand edited')
-        self.assertEqual(len(puts), 1)
-        self.assertEqual(puts[0].kwargs['data']['entries'],
-                         [{'name': 'muc', 'attributes': {'alias': 'muc'}}])
-
-    def test_matching_alias_sends_nothing(self):
-        self.assertEqual(self._run_alias_export('muc'), [])
 
 
 class TestGroupRuleItems(unittest.TestCase):

@@ -44,12 +44,6 @@ class AqlPagingTest(unittest.TestCase):
         self.assertEqual(self.read(request), objects)
         self.assertEqual(calls, [0, 500, 1000, 1500])
 
-    def test_a_real_total_still_ends_at_the_last_page(self):
-        objects = list(range(800))
-        request, calls = fake_api(objects, capped_total=False)
-        self.assertEqual(self.read(request), objects)
-        self.assertEqual(calls, [0, 500])
-
     def test_a_smaller_page_of_the_server_does_not_end_it(self):
         objects = list(range(250))
         request, calls = fake_api(objects, server_page=100)

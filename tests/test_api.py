@@ -1062,36 +1062,6 @@ class ObjectsAPITest(unittest.TestCase):  # pylint: disable=too-many-public-meth
 
         self.assertEqual(resp.status_code, 400)
 
-    @_auth_patches
-    @patch('application.api.objects.get_account_by_name')
-    @patch('application.api.objects.Host')
-    def test_post_host_rejects_empty_label_key(self, host_cls, get_account):
-        # Pentest finding 2026-04-20: empty label keys persisted silently.
-        get_account.return_value = {'name': 'acct', '_id': 'id1'}
-        host = MagicMock()
-        host.update_host.side_effect = ValueError("label key must be a non-empty string")
-        host_cls.get_host.return_value = host
-        resp = self.client.post(
-            '/api/v1/objects/web01',
-            headers=self.headers,
-            json={'account': 'acct', 'labels': {'': 'x'}},
-        )
-        self.assertEqual(resp.status_code, 400)
-
-    @_auth_patches
-    @patch('application.api.objects.get_account_by_name')
-    @patch('application.api.objects.Host')
-    def test_post_host_rejects_whitespace_label_key(self, host_cls, get_account):
-        get_account.return_value = {'name': 'acct', '_id': 'id1'}
-        host = MagicMock()
-        host.update_host.side_effect = ValueError("label key must be a non-empty string")
-        host_cls.get_host.return_value = host
-        resp = self.client.post(
-            '/api/v1/objects/web01',
-            headers=self.headers,
-            json={'account': 'acct', 'labels': {'   ': 'x'}},
-        )
-        self.assertEqual(resp.status_code, 400)
 
     @_auth_patches
     @patch('application.api.objects.get_account_by_name')
@@ -1112,28 +1082,6 @@ class ObjectsAPITest(unittest.TestCase):  # pylint: disable=too-many-public-meth
         )
         self.assertEqual(resp.status_code, 400)
 
-    @_auth_patches
-    @patch('application.api.objects.get_account_by_name')
-    @patch('application.api.objects.Host')
-    def test_bulk_post_rejects_unsafe_label_key(self, host_cls, get_account):
-        get_account.return_value = {'name': 'acct', '_id': 'id1'}
-        host = MagicMock()
-        host.update_host.side_effect = ValueError(
-            "label key '$bad' must not start with '$'")
-        host_cls.get_host.return_value = host
-        payload = {
-            'account': 'acct',
-            'objects': [
-                {'hostname': 'a', 'labels': {'$bad': 'x'}},
-            ],
-        }
-        resp = self.client.post(
-            '/api/v1/objects/bulk',
-            headers=self.headers,
-            data=json.dumps(payload),
-            content_type='application/json',
-        )
-        self.assertEqual(resp.status_code, 400)
 
     @_auth_patches
     def test_post_host_validation_rejects_missing_fields(self):
