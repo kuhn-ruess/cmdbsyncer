@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Pre-push hook: run all tests; abort the push on failure.
+# The pre-commit hook only runs the tests of the staged files.
+# Activate once with:  git config core.hooksPath .githooks
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+PYTHON_BIN=""
+for candidate in "$REPO_ROOT/.venv/bin/python" "$REPO_ROOT/venv/bin/python"; do
+    if [ -x "$candidate" ]; then
+        PYTHON_BIN="$candidate"
+        break
+    fi
+done
+PYTHON_BIN="${PYTHON_BIN:-$(command -v python3 || command -v python || true)}"
+if [ -z "$PYTHON_BIN" ]; then
+    echo "No python interpreter found, push aborted."
+    exit 1
+fi
+
+echo "Running all tests before push..."
+LOG="$(mktemp -t cmdbsyncer_prepush.XXXXXX)"
+trap 'rm -f "$LOG"' EXIT
+# Git exports these to hooks. Tests that run git themselves would otherwise act on
+# this repository instead of their own temp repos.
+if ! env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX \
+        "$PYTHON_BIN" run_tests.py > "$LOG" 2>&1; then
+    cat "$LOG"
+    echo
+    echo "Tests failed, push aborted."
+    exit 1
+fi
+tail -n 2 "$LOG"

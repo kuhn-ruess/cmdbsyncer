@@ -315,9 +315,10 @@ We welcome contributions! Please follow these steps:
 
 ### Git Hooks
 
-The repository ships a `pre-commit` hook in `.githooks/` that refreshes
-`application/buildinfo.txt`, runs pylint on staged Python files, and executes
-the unit-test suite before each commit. Pylint comes with `requirements-dev.txt`, without it the hook skips the lint. Activate the hook once per clone:
+The repository ships two hooks in `.githooks/`. The `pre-commit` hook refreshes
+`application/buildinfo.txt`, runs pylint on staged Python files, and runs the
+tests that concern the staged files (`./run_tests.py --changed FILE...`). The
+`pre-push` hook runs all tests. Pylint comes with `requirements-dev.txt`, without it the hook skips the lint. Activate the hooks once per clone:
 
 ```bash
 git config core.hooksPath .githooks

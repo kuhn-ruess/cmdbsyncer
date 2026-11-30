@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Pre-commit hook:
-#   1. Run the unit-test suite; abort the commit on failure.
-#   2. Refresh buildinfo.txt with the current UTC timestamp and stage it.
+#   1. Refresh buildinfo.txt with the current UTC timestamp and stage it.
+#   2. Run pylint on the staged Python files.
+#   3. Run the tests that concern the staged files; abort the commit on failure.
+#      The pre-push hook runs all tests.
 # Activate once with:  git config core.hooksPath .githooks
 set -euo pipefail
 
@@ -54,17 +56,19 @@ if [ -z "$PYTHON_BIN" ]; then
     exit 1
 fi
 
-echo "Running unit tests before commit..."
+echo "Running the tests of the staged files..."
+STAGED=$(git diff --cached --name-only --diff-filter=ACMRD)
 PRETEST_LOG="$(mktemp -t cmdbsyncer_pretest.XXXXXX)"
 trap 'rm -f "$PRETEST_LOG"' EXIT
 # Git exports these to hooks. Tests that run git themselves would otherwise act on
 # this repository instead of their own temp repos (git init --bare sets core.bare here).
+# shellcheck disable=SC2086
 if ! env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX \
-        "$PYTHON_BIN" run_tests.py > "$PRETEST_LOG" 2>&1; then
+        "$PYTHON_BIN" run_tests.py --changed $STAGED > "$PRETEST_LOG" 2>&1; then
     echo
     echo "Unit tests failed — commit aborted."
     echo "Full output:"
     cat "$PRETEST_LOG"
     exit 1
 fi
-echo "All tests passed."
+tail -n 2 "$PRETEST_LOG"

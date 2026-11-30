@@ -106,17 +106,64 @@ def _run_parallel(files, jobs):
     return 1 if failed else 0
 
 
+# A change to one of these can break any test, so all of them run
+_RUN_ALL = re.compile(r"^(run_tests\.py|pyproject\.toml|requirements.*\.txt"
+                      r"|application/__init__\.py|tests/(?!test)[^/]+\.py"
+                      r"|application/plugins/[^/]+/tests/(?!test)[^/]+\.py)$")
+
+
+def _tests_for(changed):
+    """
+    The test files that concern the changed files: changed test files
+    themselves, and the tests that name a changed module or file. None
+    when a change concerns all tests.
+    """
+    sources = {}
+    for test in _test_files():
+        with open(test, encoding="utf-8") as handle:
+            sources[test] = handle.read()
+    wanted = set()
+    for path in changed:
+        if _RUN_ALL.match(path):
+            return None
+        if path in sources:
+            wanted.add(path)
+            continue
+        if not path.startswith("application/"):
+            continue
+        stem, ext = os.path.splitext(path)
+        if ext == ".py":
+            if stem.endswith("/__init__"):
+                stem = stem[:-len("/__init__")]
+            needles = [stem.replace("/", "."), os.path.relpath(stem, "application") + ".py"]
+        else:
+            needles = [os.path.basename(path)]
+        wanted.update(test for test, text in sources.items()
+                      if any(needle in text for needle in needles))
+    return sorted(wanted)
+
+
 def main():
     """
     ./run_tests.py               all tests, in parallel processes
     ./run_tests.py --serial      all tests in this process
     ./run_tests.py FILE...       only these test files
+    ./run_tests.py --changed FILE...
+                                 only the tests that concern these changed files
     CMDBSYNCER_TEST_JOBS=N sets the number of processes.
     """
     args = sys.argv[1:]
     if args[:1] == ["--files"]:
         return _run(args[1:])
-    files = [x for x in args if not x.startswith("--")] or _test_files()
+    if args[:1] == ["--changed"]:
+        files = _tests_for(args[1:])
+        if files == []:
+            print("No tests concern the changed files")
+            return 0
+        args = []
+    else:
+        files = [x for x in args if not x.startswith("--")]
+    files = files or _test_files()
     jobs = int(os.environ.get("CMDBSYNCER_TEST_JOBS") or os.cpu_count() or 1)
     if "--serial" in args or jobs < 2 or len(files) < 2:
         return _run(files)
