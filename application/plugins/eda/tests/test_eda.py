@@ -9,7 +9,11 @@ from jinja2 import Environment
 
 from application.plugins.eda import rules as eda_rules
 from application.plugins.eda import sender as eda_sender
-from application.plugins.eda.rules import EdaEventRuleEngine, render_extra_vars
+from application.plugins.eda.rules import (
+    EdaEventRuleEngine,
+    render_extra_vars,
+    resolve_account_refs,
+)
 from application.plugins.eda.sender import build_payload
 from tests.eda_helpers import bare_sender
 
@@ -52,6 +56,32 @@ class TestExtraVars(unittest.TestCase):
             render_extra_vars('- a\n- b', {})
         with self.assertRaises(ValueError):
             render_extra_vars('a: [', {})
+
+
+class TestAccountRefs(unittest.TestCase):
+    """{{ACCOUNT:...}} in the payload of a test event"""
+
+    @staticmethod
+    def _account_variable(macro):
+        values = {'{{ACCOUNT:awx:address}}': 'https://awx.example.com',
+                  '{{ ACCOUNT:awx:username }}': 'svc'}
+        if macro not in values:
+            raise ValueError("Account Variable not found")
+        return values[macro]
+
+    def test_resolved_in_nested_strings_other_jinja_stays(self):
+        payload = {'url': '{{ACCOUNT:awx:address}}/api',
+                   'vars': {'users': ['{{ ACCOUNT:awx:username }}', '{{ item }}'],
+                            'port': 443}}
+        with patch.object(eda_rules, 'get_account_variable', self._account_variable):
+            self.assertEqual(resolve_account_refs(payload),
+                             {'url': 'https://awx.example.com/api',
+                              'vars': {'users': ['svc', '{{ item }}'], 'port': 443}})
+
+    def test_unknown_reference_is_an_error(self):
+        with patch.object(eda_rules, 'get_account_variable', self._account_variable):
+            with self.assertRaises(ValueError):
+                resolve_account_refs({'url': '{{ACCOUNT:gone:address}}'})
 
 
 class TestRuleEngine(unittest.TestCase):

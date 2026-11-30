@@ -10,6 +10,11 @@
         <a href="{{ url_for('edaeventlog.index_view') }}">Event History</a>
         under the rule name "Test Event".
     </p>
+    <p>
+        <code>{{ '{{ACCOUNT:name:field}}' }}</code> in a value is replaced by that
+        field of the account before sending, for example
+        <code>{{ '{{ACCOUNT:awx:address}}' }}</code>. Other Jinja is sent as written.
+    </p>
 
     {% if not accounts %}
     <div class="alert alert-warning">
@@ -22,7 +27,8 @@
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="form-group">
                 <label for="account">Account</label>
-                <select class="form-control" id="account" name="account" required>
+                <select class="form-control" id="account" name="account" required
+                        onchange="window.location = '{{ url_for('.index') }}?account=' + encodeURIComponent(this.value);">
                     <option value="">Select account</option>
                     {% for account in accounts %}
                     <option value="{{ account }}"
@@ -37,11 +43,23 @@
                 <small class="form-text text-muted">
                     The rulebook sees it as <code>event.payload</code>, for example
                     <code>event.payload.event</code> and <code>event.payload.hostname</code>.
+                    {% if form.saved %}
+                    Saved payload of this account, {{ form.saved.saved_at.strftime('%Y-%m-%d %H:%M') if form.saved.saved_at }}
+                    {{ form.saved.saved_by or '' }}.
+                    {% endif %}
                 </small>
             </div>
-            <button type="submit" class="btn btn-primary" {% if not accounts %}disabled{% endif %}>
+            <button type="submit" name="action" value="send" class="btn btn-primary"
+                    {% if not accounts %}disabled{% endif %}>
                 <i class="fa fa-paper-plane"></i> Send
             </button>
+            <button type="submit" name="action" value="save" class="btn btn-secondary"
+                    {% if not accounts %}disabled{% endif %}>
+                <i class="fa fa-save"></i> Save payload
+            </button>
+            <small class="form-text text-muted">
+                Save payload keeps it for this account, it is filled in next time.
+            </small>
         </div>
     </form>
 
@@ -54,7 +72,10 @@
         {% if result.ok %}Sent{% else %}Failed{% endif %},
         HTTP status: {{ result.status if result.status else 'none' }}
     </div>
+    <label>Sent payload</label>
+    <pre class="syncer-code">{{ result.payload }}</pre>
     {% if result.answer %}
+    <label>Answer</label>
     <pre class="syncer-code">{{ result.answer }}</pre>
     {% endif %}
     {% endif %}

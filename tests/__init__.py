@@ -764,14 +764,14 @@ _syncer_jinja.global_names = set
 
 # application.helpers.get_account
 _get_account = _stub_package("application.helpers.get_account")
-_get_account.get_account_by_name = MagicMock(name="stub.get_account_by_name")
 _get_account.AccountNotFoundError = _AccountNotFoundError
 _get_account.account_allows = MagicMock(
     name="stub.account_allows", return_value=True)
-# Context manager used by the admin views; tests that exercise the real
-# masking load the real module themselves (see test_security_fixes).
-_get_account.mask_account_secrets = MagicMock(name="stub.mask_account_secrets")
-_get_account.account_overrides = MagicMock(name="stub.account_overrides")
+# mask_account_secrets is the context manager used by the admin views; tests that
+# exercise the real masking load the real module themselves (see test_security_fixes).
+for _name in ("get_account_by_name", "get_account_variable", "mask_account_secrets",
+              "account_overrides"):
+    setattr(_get_account, _name, MagicMock(name=f"stub.{_name}"))
 _get_account.protected_override_keys = MagicMock(
     name="stub.protected_override_keys", return_value=[])
 

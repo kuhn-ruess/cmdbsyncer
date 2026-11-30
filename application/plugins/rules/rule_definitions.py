@@ -94,6 +94,7 @@ not_exported = {
     'CheckmkObjectCache': 'Rebuilt from the Checkmk API',
     'EdaEventLog': 'Event Driven Ansible event history',
     'EdaEventState': 'Event Driven Ansible repeat tracking per host',
+    'EdaTestPayload': 'Saved payloads of the Send Test Event page',
     'CheckmkRuleAnalysis': 'Result of the last rule analysis run',
     'CronStats': 'Cronjob run statistics',
     'RunLock': 'Lock of a running export, exists only during the run',

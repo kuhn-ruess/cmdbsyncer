@@ -1,8 +1,11 @@
 """
 Rule engine of Event Driven Ansible: which events a host sends
 """
+import re
+
 import yaml
 
+from application.helpers.get_account import get_account_variable
 from application.modules.rule.rule import Rule
 from application.helpers.syncer_jinja import render_jinja
 
@@ -29,6 +32,32 @@ def render_extra_vars(template, attributes):
     if not isinstance(data, dict):
         raise ValueError("Extra vars must be YAML key: value pairs")
     return data
+
+
+_ACCOUNT_MACRO = re.compile(r'\{\{\s*ACCOUNT:[^}]+\}\}')
+
+
+def resolve_account_refs(value):
+    """
+    `value` with every {{ACCOUNT:name:field}} in its strings replaced by
+    the field of that account, through dicts and lists. Other Jinja stays
+    as it is: it may be meant for the rulebook. Raises ValueError for a
+    reference to an unknown account or field.
+    """
+    if isinstance(value, dict):
+        return {key: resolve_account_refs(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [resolve_account_refs(item) for item in value]
+    if not isinstance(value, str):
+        return value
+
+    def _replace(match):
+        try:
+            return str(get_account_variable(match.group(0)))
+        except ValueError as exc:
+            raise ValueError(f"Unknown account reference {match.group(0)}") from exc
+
+    return _ACCOUNT_MACRO.sub(_replace, value)
 
 
 def resend_hours(value):

@@ -109,6 +109,53 @@ print('EDA_FLOW_OK')
 '''
 
 
+TEST_EVENT = LOGIN + r'''
+import json
+from unittest.mock import Mock, patch
+from application.models.account import Account
+from application.plugins.eda.models import EdaEventLog
+from application.plugins.eda.sender import EdaSender
+
+account = Account(name='eda', type='eda', enabled=True,
+                  address='https://eda.example.com/hook')
+account.set_password('secret-tok')
+account.save()
+
+page = '/admin/eda_test_event/'
+payload = json.dumps({'event': 'test', 'url': '{{ACCOUNT:eda:address}}',
+                      'token': '{{ACCOUNT:eda:password}}', 'loop': '{{ item }}'})
+check(page, 200, method='post', data={
+    'csrf_token': csrf(page), 'account': 'eda', 'payload': payload, 'action': 'save'})
+body = check(page + '?account=eda', 200).get_data(as_text=True)
+if 'ACCOUNT:eda:password' not in body:
+    fail('the saved payload is not filled in again')
+
+post = Mock(return_value=Mock(status_code=200, text='ok'))
+with patch.object(EdaSender, 'inner_request', post):
+    body = check(page, 200, method='post', data={
+        'csrf_token': csrf(page), 'account': 'eda', 'payload': payload,
+        'action': 'send'}).get_data(as_text=True)
+eq(post.call_args.kwargs['json'], {'event': 'test', 'url': 'https://eda.example.com/hook',
+                                    'token': 'secret-tok', 'loop': '{{ item }}'},
+   'sent payload')
+logged = EdaEventLog.objects.get(rule_name='Test Event').payload
+if 'secret-tok' in logged or 'secret-tok' in body:
+    fail('the account password shows in the history or on the page')
+print('TEST_EVENT_OK')
+'''
+
+
+@unittest.skipUnless(HAVE_MONGOMOCK, SKIP_REASON)
+class TestEdaTestEvent(unittest.TestCase):
+    """Send Test Event page"""
+
+    def test_saved_payload_and_account_references(self):
+        """Saved payload comes back, references resolve, the secret stays hidden."""
+        result = run_against_app(TEST_EVENT, 'False')
+        self.assertEqual(result.returncode, 0, f"{result.stdout}\n{result.stderr}")
+        self.assertIn('TEST_EVENT_OK', result.stdout)
+
+
 @unittest.skipUnless(HAVE_MONGOMOCK, SKIP_REASON)
 class TestEdaFlow(unittest.TestCase):
     """Rule form, matching and sending work together."""

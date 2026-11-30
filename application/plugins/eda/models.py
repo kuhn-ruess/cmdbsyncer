@@ -97,6 +97,21 @@ class EdaEventLog(db.Document):
     }
 
 
+class EdaTestPayload(db.Document):
+    """
+    Payload of the Send Test Event page, saved on request, one per
+    account. Kept as written: {{ACCOUNT:...}} references stay unresolved.
+    """
+    account = db.StringField(required=True, unique=True)
+    payload = db.StringField()
+    saved_by = db.StringField()
+    saved_at = db.DateTimeField()
+
+    meta = {
+        'strict': False,
+    }
+
+
 repeat_states = [
     ('pending', 'Pending'),
     ('repeating', 'Repeating'),
