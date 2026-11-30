@@ -16,6 +16,7 @@ from flask_admin.form import rules
 from markupsafe import Markup, escape
 from application.views.default import DefaultModelView
 from application.modules.rule.models import filter_actions, rule_types, condition_types
+from application.modules.rule.list_source import is_list_rule, parse_rule_list
 from application.docu_links import docu_links
 from application.helpers.sates import add_changes
 from application.models.host import Host
@@ -206,6 +207,9 @@ def _render_condition_typ(_view, _context, model, _name):
             'any': 'warning',
             'anyway': 'danger',
     }
+    if is_list_rule(model):
+        # Conditions left over from the per host source do not apply
+        return Markup('<span class="badge badge-secondary">Pasted list</span>')
     typ = model.condition_typ
     if typ not in badges:
         # Unset / unknown condition type (e.g. rules imported from a Checkmk
@@ -276,10 +280,33 @@ def invalidate_host_rule_caches():
     Host.objects(cache__ne={}).update(set__cache={})
 
 
+def _render_list_source(model):
+    """What a rule from a pasted list is rendered from: its rows and columns."""
+    parsed = parse_rule_list(model)
+    if parsed.errors:
+        text = f'<span class="badge badge-danger">List not valid</span> ' \
+               f'{escape(parsed.errors[0])}'
+    else:
+        rows = len(parsed.rows)
+        text = f'<span class="badge badge-info">{rows} row{"" if rows == 1 else "s"}</span> ' \
+               f'{escape(", ".join(parsed.columns))}'
+    return Markup(f'''
+                <div class="card">
+                  <div class="card-body">
+                    <h6 class="card-subtitle mb-2 text-muted">Pasted list</h6>
+                    <p class="card-text">{text}</p>
+                  </div>
+                </div>
+                ''')
+
+
 def _render_full_conditions(_view, _context, model, _name):
     """
     Render full condition set which contains host or labels
     """
+    if is_list_rule(model):
+        # Conditions left over from the per host source do not apply
+        return _render_list_source(model)
     # Rules created programmatically or via JSON import may carry None in
     # the negate booleans or match-type fields — render them like their
     # defaults instead of raising a KeyError that breaks the whole list view.
