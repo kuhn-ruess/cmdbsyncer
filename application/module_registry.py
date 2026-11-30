@@ -361,6 +361,10 @@ ENTRIES = {
             "Every event sent, with its payload and the answer of the "
             "event stream."
         ),
+        'Send Test Event': (
+            "Send one event with your own JSON to the event stream of an "
+            "account and see its answer."
+        ),
     },
     'LDAP': {
         'Search Directory': (

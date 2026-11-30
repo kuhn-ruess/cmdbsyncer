@@ -4,7 +4,12 @@ Flask-Admin view registration of Event Driven Ansible
 from application.views.module_overview import register_module_menu
 
 from .models import EdaEventLog, EdaEventRule, EdaEventState
-from .views import EdaEventLogView, EdaEventRuleView, EdaEventStateView
+from .views import (
+    EdaEventLogView,
+    EdaEventRuleView,
+    EdaEventStateView,
+    EdaTestEventView,
+)
 
 
 def register_admin_views(admin):
@@ -12,7 +17,8 @@ def register_admin_views(admin):
     Event Driven Ansible
       ├─ Event Rules
       ├─ Event History
-      └─ Repeated Events
+      ├─ Repeated Events
+      └─ Send Test Event
     """
     admin.add_sub_category(name="Event Driven Ansible", parent_name="Modules")
     register_module_menu(admin, "Event Driven Ansible")
@@ -30,3 +36,8 @@ def register_admin_views(admin):
                                      category="Event Driven Ansible",
                                      menu_icon_type='fa',
                                      menu_icon_value='fa-repeat'))
+    admin.add_view(EdaTestEventView(name="Send Test Event",
+                                    endpoint='eda_test_event',
+                                    category="Event Driven Ansible",
+                                    menu_icon_type='fa',
+                                    menu_icon_value='fa-paper-plane'))

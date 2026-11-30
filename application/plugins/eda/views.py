@@ -1,14 +1,18 @@
 """
 Views of Event Driven Ansible
 """
+import json
 from datetime import datetime
 
+from flask import request
+from flask_admin import BaseView, expose
 from flask_admin.contrib.mongoengine.filters import FilterEqual, FilterLike
 from flask_admin.form import rules as form_rules
 from flask_login import current_user
 from markupsafe import Markup, escape
 from wtforms import HiddenField, StringField, TextAreaField
 
+from application.models.account import Account
 from application.modules.rule.views import (
     RuleModelView,
     _modern_rule_form,
@@ -17,7 +21,8 @@ from application.modules.rule.views import (
 )
 from application.views.default import DefaultModelView
 
-from .models import event_statuses, repeat_states
+from .models import EdaEventLog, event_statuses, repeat_states
+from .sender import EdaSender
 
 # Same right as the rest of Ansible: whoever may fire playbooks may send
 # events that start them.
@@ -255,6 +260,77 @@ class EdaEventStateView(DefaultModelView):
         **column_formatters,
         'last_match': _format_date,
     }
+
+    def is_accessible(self):
+        """Overwrite"""
+        return current_user.is_authenticated and current_user.has_right(EDA_RIGHT)
+
+
+def _sample_payload():
+    """Prefill of the test form, shaped like a rule event."""
+    return json.dumps({
+        'source': 'cmdbsyncer',
+        'event': 'test',
+        'hostname': 'srv01',
+        'rule': 'Test Event',
+        'vars': {},
+        'timestamp': datetime.now().astimezone().isoformat(timespec='seconds'),
+    }, indent=2)
+
+
+def send_test_event(account, payload):
+    """
+    Post `payload` to the event stream of `account` and record it in the
+    Event History. Returns (ok, http_status, answer).
+    """
+    sender = EdaSender(account)
+    try:
+        ok, status, answer = sender.post_event(payload)
+    finally:
+        sender.close()
+    EdaEventLog(
+        account=sender.account_name,
+        rule_name='Test Event',
+        hostname=str(payload.get('hostname', '')),
+        event=str(payload.get('event', '')),
+        payload=json.dumps(payload),
+        sent_at=datetime.now(),
+        status='success' if ok else 'failure',
+        http_status=status,
+        response=answer,
+    ).save()
+    return ok, status, answer
+
+
+class EdaTestEventView(BaseView):
+    """
+    Send one hand written event to the event stream of an EDA account,
+    to test the account and the rulebook without rules or hosts.
+    """
+
+    @expose('/', methods=('GET', 'POST'))
+    def index(self):
+        """Form, and the answer of the event stream after a send"""
+        accounts = [account.name for account in
+                    Account.objects(enabled=True, type='eda').order_by('name')]
+        form = {'account': '', 'payload': _sample_payload()}
+        result = None
+        error = None
+        if request.method == 'POST':
+            form = {'account': request.form.get('account', ''),
+                    'payload': request.form.get('payload', '')}
+            try:
+                payload = json.loads(form['payload'])
+                if not isinstance(payload, dict):
+                    raise ValueError("The payload has to be a JSON object")
+                if form['account'] not in accounts:
+                    raise ValueError("Select an enabled EDA account")
+                ok, status, answer = send_test_event(form['account'], payload)
+                result = {'ok': ok, 'status': status, 'answer': answer}
+            except ValueError as exc:
+                error = str(exc)
+        return self.render('admin/eda_test_event.html', accounts=accounts,
+                           form=form, result=result, error=error)
 
     def is_accessible(self):
         """Overwrite"""
