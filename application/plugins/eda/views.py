@@ -24,7 +24,7 @@ from application.views.default import DefaultModelView
 
 from .models import EdaEventLog, EdaTestPayload, event_statuses, repeat_states
 from .rules import resolve_account_refs
-from .sender import EdaSender
+from .sender import RESPONSE_EXCERPT, EdaSender
 
 # Same right as the rest of Ansible: whoever may fire playbooks may send
 # events that start them.
@@ -280,12 +280,22 @@ def _sample_payload():
     }, indent=2)
 
 
+def _full_response(response, answer):
+    """Status line, headers and body of the answer as one text."""
+    if response is None:
+        return answer
+    lines = [f"HTTP {response.status_code} {response.reason or ''}".rstrip()]
+    lines += [f"{name}: {value}" for name, value in response.headers.items()]
+    return "\n".join(lines) + "\n\n" + answer
+
+
 def send_test_event(account, payload):
     """
     Post `payload` with its {{ACCOUNT:...}} references resolved to the
     event stream of `account` and record it in the Event History.
-    Returns (ok, http_status, answer, shown) where `shown` is the payload
-    as sent, secrets masked. The history gets that masked version too.
+    Returns a dict with ok, status, url, the full response and the
+    payload as sent, secrets masked. The history gets that masked
+    payload and an excerpt of the response.
     """
     resolved = resolve_account_refs(payload)
     with mask_account_secrets():
@@ -304,9 +314,11 @@ def send_test_event(account, payload):
         sent_at=datetime.now(),
         status='success' if ok else 'failure',
         http_status=status,
-        response=answer,
+        response=answer[:RESPONSE_EXCERPT],
     ).save()
-    return ok, status, answer, shown
+    return {'ok': ok, 'status': status, 'url': sender.config['address'],
+            'answer': _full_response(sender.last_response, answer),
+            'payload': json.dumps(shown, indent=2)}
 
 
 def save_test_payload(account, payload):
@@ -353,9 +365,7 @@ class EdaTestEventView(BaseView):
                     save_test_payload(account, form['payload'])
                     form['saved'] = EdaTestPayload.objects(account=account).first()
                 else:
-                    ok, status, answer, shown = send_test_event(account, payload)
-                    result = {'ok': ok, 'status': status, 'answer': answer,
-                              'payload': json.dumps(shown, indent=2)}
+                    result = send_test_event(account, payload)
             except ValueError as exc:
                 error = str(exc)
         return self.render('admin/eda_test_event.html', accounts=accounts,

@@ -72,10 +72,12 @@
         {% if result.ok %}Sent{% else %}Failed{% endif %},
         HTTP status: {{ result.status if result.status else 'none' }}
     </div>
+    <label>URL</label>
+    <pre class="syncer-code">POST {{ result.url }}</pre>
     <label>Sent payload</label>
     <pre class="syncer-code">{{ result.payload }}</pre>
     {% if result.answer %}
-    <label>Answer</label>
+    <label>Response</label>
     <pre class="syncer-code">{{ result.answer }}</pre>
     {% endif %}
     {% endif %}

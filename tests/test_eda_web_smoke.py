@@ -112,6 +112,7 @@ print('EDA_FLOW_OK')
 TEST_EVENT = LOGIN + r'''
 import json
 from unittest.mock import Mock, patch
+from requests import Response
 from application.models.account import Account
 from application.plugins.eda.models import EdaEventLog
 from application.plugins.eda.sender import EdaSender
@@ -130,7 +131,9 @@ body = check(page + '?account=eda', 200).get_data(as_text=True)
 if 'ACCOUNT:eda:password' not in body:
     fail('the saved payload is not filled in again')
 
-post = Mock(return_value=Mock(status_code=200, text='ok'))
+answer = Response()
+answer.status_code, answer.reason, answer._content = 200, 'OK', b'ok'
+post = Mock(return_value=answer)
 with patch.object(EdaSender, 'inner_request', post):
     body = check(page, 200, method='post', data={
         'csrf_token': csrf(page), 'account': 'eda', 'payload': payload,

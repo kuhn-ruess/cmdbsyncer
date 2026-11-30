@@ -46,6 +46,7 @@ class EdaSender(Plugin):
         self.actions.rules = EdaEventRule.objects(enabled=True).order_by('sort_field')
         self.counts = {'sent': 0, 'failed': 0, 'skipped': 0}
         self.run_started = datetime.now()
+        self.last_response = None
 
     #   .-- Request
     def auth(self):
@@ -66,15 +67,21 @@ class EdaSender(Plugin):
         return {header: value}, None
 
     def post_event(self, payload):
-        """Post one event, return (ok, http_status, answer excerpt)."""
+        """
+        Post one event, return (ok, http_status, answer). The answer is the
+        full body or error, callers cut it for the history. The response
+        itself stays in `last_response`.
+        """
         headers, auth = self.auth()
         headers['Content-Type'] = 'application/json'
+        self.last_response = None
         try:
             response = self.inner_request('POST', self.config['address'],
                                           json=payload, headers=headers, auth=auth)
         except RequestException as exc:
-            return False, None, str(exc)[:RESPONSE_EXCERPT]
-        text = (getattr(response, 'text', '') or '')[:RESPONSE_EXCERPT]
+            return False, None, str(exc)
+        self.last_response = response
+        text = getattr(response, 'text', '') or ''
         status = getattr(response, 'status_code', None)
         return bool(status and status < 400), status, text
     #.
@@ -157,7 +164,7 @@ class EdaSender(Plugin):
             sent_at=datetime.now(),
             status='success' if ok else 'failure',
             http_status=status,
-            response=answer,
+            response=answer[:RESPONSE_EXCERPT],
         ).save()
         note_send(state, ok, status, datetime.now())
         state.save()
@@ -166,7 +173,8 @@ class EdaSender(Plugin):
             print(f" {CC.OKGREEN}*{CC.ENDC} {hostname}: sent {event['event']}")
         else:
             self.counts['failed'] += 1
-            self.log_error(f"{hostname}: {event['event']} failed: {answer}")
+            self.log_error(f"{hostname}: {event['event']} failed: "
+                           f"{answer[:RESPONSE_EXCERPT]}")
 
     def send_events(self):
         """Evaluate every host and send its events."""
