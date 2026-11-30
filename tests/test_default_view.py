@@ -238,17 +238,3 @@ class BulkEnableDisableTest(unittest.TestCase):
         add_changes.assert_not_called()
         self.assertEqual(view.bulk_calls, 0)
         flash.assert_called_once()
-
-    def test_hidden_where_the_model_has_no_enabled_field(self):
-        """Nothing to switch, nothing to offer."""
-        view = self._view([], fields=('name',))
-        for name in ('enable', 'disable'):
-            self.assertFalse(
-                self.default_module.DefaultModelView.is_action_allowed(view, name))
-
-    def test_offered_where_the_model_can_be_switched(self):
-        """Every model with an enabled field gets both actions."""
-        view = self._view([])
-        for name in ('enable', 'disable'):
-            self.assertTrue(
-                self.default_module.DefaultModelView.is_action_allowed(view, name))

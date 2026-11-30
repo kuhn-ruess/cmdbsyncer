@@ -6,9 +6,7 @@ own functions and filters, a few Jinja basics, the variables a rule hands
 in and the existing lookup tables. Every entry has a snippet that a click
 inserts into the field.
 
-``tests/test_jinja_help.py`` checks that every function and filter
-registered in ``syncer_jinja`` has an entry here, so a new one cannot be
-added without its help.
+A function or filter added to ``syncer_jinja`` needs its entry here.
 """
 # pylint: disable=import-outside-toplevel
 from application.docu_links import docu_links
