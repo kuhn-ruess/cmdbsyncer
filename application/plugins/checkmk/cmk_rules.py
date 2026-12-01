@@ -1154,9 +1154,12 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
         """
         if self._source_rule_names is None:
             self._source_rule_names = {}
-            actions = getattr(self, 'actions', None)
-            rules = list(getattr(actions, 'rules', None) or [])
-            rules += list(self.static_rules or [])
+            rules = list(self.static_rules or [])
+            # Per Template rules run in an engine of their own, see
+            # _calculate_template_rules.
+            for actions in (getattr(self, 'actions', None),
+                            self.template_actions):
+                rules += list(getattr(actions, 'rules', None) or [])
             for rule in rules:
                 for outcome_doc in rule.outcomes:
                     key = outcome_signature(dict(outcome_doc.to_mongo()))

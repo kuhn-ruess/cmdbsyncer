@@ -3241,6 +3241,14 @@ class TestRuleDescription(unittest.TestCase):
         self.assertEqual(self.sync._rule_description(self._make_outcome()),
                          'cmdbsyncer_test_account - Static Levels')
 
+    def test_per_template_rules_are_named_too(self):
+        self.sync.template_actions = SimpleNamespace(rules=[
+            SimpleNamespace(name='Contact Group per Template',
+                            outcomes=[_FakeMongo(self._make_outcome())])])
+        self.assertEqual(
+            self.sync._rule_description(self._make_outcome()),
+            'cmdbsyncer_test_account - Contact Group per Template')
+
     def test_keep_value_says_the_value_may_be_edited(self):
         outcome = self._make_outcome(keep_value=True)
         self._wire_rules(('Disk Levels', [outcome]))
