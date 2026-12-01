@@ -3,6 +3,7 @@ Add Hosts into CMK Version 2 Installations
 """
 # pylint: disable=too-many-lines,duplicate-code
 import ast
+import datetime
 import math
 import multiprocessing
 from rich.progress import Progress, SpinnerColumn, TimeElapsedColumn, MofNCompleteColumn
@@ -1450,6 +1451,7 @@ class SyncCMK2(CMK2):
                     self.request("/domain-types/host_config/collections/all",
                                  method="POST", data=entry)
                     self.num_created += 1
+                    self.mark_created([hostname])
                 else:
                     body = {x: y for x, y in entry.items() if x != 'host_name'}
                     self.request(f"objects/host_config/{hostname}", method="PUT",
@@ -1532,15 +1534,32 @@ class SyncCMK2(CMK2):
             try:
                 self.request(url, method="POST", data={'entries': chunk})
                 self.num_created += len(chunk)
+                self.mark_created([x['host_name'] for x in chunk])
             except CmkException as error:
                 if error.failed_hosts:
                     self.num_created += self._log_bulk_failed_hosts(
                         chunk, 'create', f"{count}/{total}", error)
+                    self.mark_created([x['host_name'] for x in chunk
+                                       if x['host_name'] not in error.failed_hosts])
                     continue
                 self.log_details.append((f'error_bulk_{count}', f"Bulk Create Error: {error}"))
                 self.console(f" * CMK API ERROR {error}")
                 affected = str(self._retry_bulk_single(chunk, 'create', error))
                 self.log_details.append((f'error_affected_{count}', affected))
+
+    def mark_created(self, hostnames):
+        """
+        Write the time a host was created in Checkmk into its inventory as
+        ``checkmk__created``. Only the first creation counts, a host
+        deleted and created again keeps the old time. The host cache is
+        reset, so the next export sees the new attribute.
+        """
+        if self.dry_run:
+            return
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+        Host.objects(__raw__={'hostname': {'$in': hostnames},
+                              'inventory.checkmk__created': {'$exists': False}})\
+                .update(__raw__={'$set': {'inventory.checkmk__created': now, 'cache': {}}})
 
     def add_bulk_create_host(self, body):
         """
@@ -1594,6 +1613,7 @@ class SyncCMK2(CMK2):
             try:
                 self.request(url, method="POST", data=body)
                 self.num_created += 1
+                self.mark_created([hostname])
                 self.console(f" * Created Host {hostname}")
             except CmkException as error:
                 self.log_details.append(('error', f"Host Create Error: {error}"))

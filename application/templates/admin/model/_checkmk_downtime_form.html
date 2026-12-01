@@ -1,0 +1,170 @@
+{# Downtime rule outcomes: an instant downtime only shows its length, a
+   scheduled one only the fields its Repeat uses. Start and end time sit in
+   one row. The template fields are behind a button and always shown while
+   one of them has a value or a shown list says "From template". #}
+<script {{ admin_csp_nonce_attribute }}>
+  (function () {
+    var INSTANT = ['instant_days', 'instant_hours'];
+    var TIME = ['start_time_h', 'start_time_m', 'end_time_h', 'end_time_m'];
+    var TEMPLATES = ['start_day_template', 'every_template', 'offset_days_template'];
+    var ROWS = [INSTANT, TIME];
+    var MONTHLY = ['1.', '2.', '3.', '4.', '5.'];
+
+    function field(prefix, name) {
+      return document.getElementById(prefix + name);
+    }
+
+    function group(prefix, name) {
+      var element = field(prefix, name);
+      return element && (element.closest('.form-group') || element.parentNode);
+    }
+
+    function show(prefix, name, visible) {
+      var element = group(prefix, name);
+      if (element) {
+        element.style.display = visible ? '' : 'none';
+      }
+    }
+
+    // Only touch the text when it changes, else the observer below loops
+    function setText(element, text) {
+      if (element.textContent !== text) {
+        element.textContent = text;
+      }
+    }
+
+    function value(prefix, name) {
+      var element = field(prefix, name);
+      return element ? element.value : '';
+    }
+
+    // Put the groups of a row side by side, once per outcome
+    function buildRows(prefix) {
+      ROWS.forEach(function (names) {
+        var first = group(prefix, names[0]);
+        if (!first || first.parentNode.classList.contains('dt-row')) {
+          return;
+        }
+        var row = document.createElement('div');
+        row.className = 'dt-row';
+        row.style.display = 'flex';
+        row.style.flexWrap = 'wrap';
+        row.style.gap = '0 1rem';
+        first.parentNode.insertBefore(row, first);
+        names.forEach(function (name) {
+          var element = group(prefix, name);
+          if (element) {
+            element.style.flex = '1 1 8rem';
+            row.appendChild(element);
+          }
+        });
+      });
+    }
+
+    function buildToggle(prefix) {
+      var first = group(prefix, TEMPLATES[0]);
+      if (!first || field(prefix, 'dt-templates')) {
+        return;
+      }
+      var wrap = document.createElement('div');
+      wrap.className = 'form-group';
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.id = prefix + 'dt-templates';
+      button.className = 'btn btn-sm btn-outline-secondary';
+      button.dataset.open = '';
+      button.addEventListener('click', function () {
+        button.dataset.open = button.dataset.open ? '' : '1';
+        update(prefix);
+      });
+      var help = document.createElement('small');
+      help.className = 'form-text text-muted';
+      help.textContent = 'Jinja with the host attributes, e.g. {% raw %}{{ patch_day }}{% endraw %}. '
+        + 'Hour, minute, length and comment fields take Jinja as well.';
+      wrap.appendChild(button);
+      wrap.appendChild(help);
+      first.parentNode.insertBefore(wrap, first);
+    }
+
+    function timeText(prefix) {
+      var numbers = TIME.map(function (name) { return value(prefix, name).trim(); });
+      if (!numbers.every(function (text) { return /^\d{1,2}$/.test(text); })) {
+        return '';
+      }
+      var pad = function (text) { return ('0' + parseInt(text, 10)).slice(-2); };
+      var text = 'Start ' + pad(numbers[0]) + ':' + pad(numbers[1])
+        + ', end ' + pad(numbers[2]) + ':' + pad(numbers[3]);
+      if (parseInt(numbers[2], 10) < parseInt(numbers[0], 10)) {
+        text += ' the next day';
+      }
+      return text;
+    }
+
+    function showTime(prefix, visible) {
+      var row = group(prefix, TIME[0]);
+      row = row && row.parentNode;
+      if (!row || !row.classList.contains('dt-row')) {
+        return;
+      }
+      var line = row.nextElementSibling;
+      if (!line || !line.classList.contains('dt-time')) {
+        line = document.createElement('small');
+        line.className = 'form-text text-muted dt-time';
+        row.parentNode.insertBefore(line, row.nextSibling);
+      }
+      setText(line, visible ? timeText(prefix) : '');
+      line.style.display = visible && line.textContent ? '' : 'none';
+    }
+
+    function update(prefix) {
+      buildRows(prefix);
+      buildToggle(prefix);
+      var instant = value(prefix, 'downtime_type') === 'instant';
+      var every = value(prefix, 'every');
+      var daily = every === 'day' || every === 'workday';
+      var button = field(prefix, 'dt-templates');
+      // Needed follows the current values, the button only opens more
+      var needed = TEMPLATES.some(function (name) { return value(prefix, name) !== ''; })
+        || every === '' || (!daily && value(prefix, 'start_day') === '');
+      var templates = !instant && (needed || (button && button.dataset.open === '1'));
+      INSTANT.forEach(function (name) { show(prefix, name, instant); });
+      TIME.concat(['duration_h']).forEach(function (name) { show(prefix, name, !instant); });
+      show(prefix, 'every', !instant);
+      show(prefix, 'start_day', !instant && !daily);
+      show(prefix, 'offset_days', !instant && (every === '' || MONTHLY.indexOf(every) !== -1
+                                                || value(prefix, 'offset_days') !== ''));
+      TEMPLATES.forEach(function (name) { show(prefix, name, templates); });
+      if (button) {
+        button.parentNode.style.display = instant ? 'none' : '';
+        button.disabled = needed;
+        setText(button, (templates ? 'Hide templates' : 'Show templates')
+          + ': values from host attributes');
+      }
+      showTime(prefix, !instant);
+    }
+
+    function updateAll() {
+      document.querySelectorAll('select[id$="-downtime_type"]').forEach(function (kind) {
+        if (kind.id.indexOf('__prefix__') === -1) {
+          update(kind.id.slice(0, -'downtime_type'.length));
+        }
+      });
+    }
+
+    function onChange(event) {
+      var match = /^(.*-)(downtime_type|(start_day|every|offset_days)(_template)?|start_time_[hm]|end_time_[hm])$/
+        .exec(event.target.id || '');
+      if (!match) {
+        return;
+      }
+      update(match[1]);
+    }
+
+    document.addEventListener('change', onChange);
+    document.addEventListener('input', onChange);
+    // Outcomes added with the Add button
+    var form = document.querySelector('form.admin-form') || document.body;
+    new MutationObserver(updateAll).observe(form, {childList: true, subtree: true});
+    updateAll();
+  })();
+</script>

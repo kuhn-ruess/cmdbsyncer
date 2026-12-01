@@ -155,6 +155,8 @@ def _render_dw_rule(_view, _context, model, _name):
     for idx, entry in enumerate(model.outcomes):
         idx += 1
         data = [
+            ("Instant", f"{entry['instant_days'] or 0}d {entry['instant_hours'] or 0}h"),
+        ] if entry['downtime_type'] == 'instant' else [
             ("Every", entry['every']),
             ("Day", entry['start_day']),
             ("Hour", entry['start_time_h']),
@@ -2452,6 +2454,52 @@ class CheckmkSitePoolView(DefaultModelView):
         return current_user.is_authenticated and current_user.has_right('checkmk')
 
 
+# Labels and help of the downtime outcome fields. New outcomes start with
+# Today and Only once, stored outcomes keep their values.
+DOWNTIME_FORM_ARGS = {
+    'downtime_type': {'label': 'Kind', 'description': (
+        "Scheduled: on the day and at the time below. Instant: starts when the "
+        "downtime export runs and is set once per host, not again while "
+        "the rule matches.")},
+    'instant_days': {'label': 'Days', 'description': "Length in days, e.g. 1"},
+    'instant_hours': {'label': 'Hours', 'description': "Length in hours, e.g. 4"},
+    'every': {'label': 'Repeat', 'default': 'once', 'description': (
+        "Only once: one downtime per host while the rule matches. Monthly: "
+        "2nd of the weekday with Day Tuesday is the second Tuesday of the month.")},
+    'start_day': {'label': 'Day', 'default': 'today', 'description': (
+        "Only once needs Today. Every week and Monthly use the weekday.")},
+    'offset_days': {'label': 'Move by days', 'description': (
+        "Only for Monthly: moves the weekday. Example: 2nd of the weekday, "
+        "Tuesday, 2 days later gives the 2nd Thursday of the month.")},
+    'start_time_h': {'label': 'Start hour', 'description': "0 to 23"},
+    'start_time_m': {'label': 'Start minute'},
+    'end_time_h': {'label': 'End hour', 'description': (
+        "Before the start hour: ends the next day")},
+    'end_time_m': {'label': 'End minute'},
+    'downtime_comment': {'label': 'Comment'},
+    'duration_h': {'label': 'Flexible, minutes', 'description': (
+        "Optional. Empty: the downtime runs from start to end. A number, e.g. "
+        "60: it starts only when the host goes down between start and end, "
+        "and then lasts that many minutes.")},
+    'start_day_template': {'label': 'Day template', 'description': (
+        "Used when Day is From template. Result: today, mon, tue, wed, thu, "
+        "fri, sat or sun. Example: {{ patch_day }}")},
+    'every_template': {'label': 'Repeat template', 'description': (
+        "Used when Repeat is From template. Result: once, day, workday, week "
+        "or 1. to 5.")},
+    'offset_days_template': {'label': 'Move by days template', 'description': (
+        "A number of days, replaces Move by days when set")},
+}
+
+DOWNTIME_FORM_COLUMNS = (
+    'downtime_type', 'instant_days', 'instant_hours',
+    'every', 'start_day', 'offset_days',
+    'start_time_h', 'start_time_m', 'end_time_h', 'end_time_m',
+    'downtime_comment', 'duration_h',
+    'start_day_template', 'every_template', 'offset_days_template',
+)
+
+
 class CheckmkDowntimeView(ListSourceViewMixin, RuleModelView):  # pylint: disable=too-many-ancestors
     """
     Checkmk Downtimes
@@ -2463,7 +2511,11 @@ class CheckmkDowntimeView(ListSourceViewMixin, RuleModelView):  # pylint: disabl
         'Checkmk host the downtimes are set on, a row without it sets none.',
     )
     list_source_outcome = ('Downtime', 'Schedule a Checkmk downtime window.')
+    create_template = 'admin/model/checkmk_downtime_create.html'
+    edit_template = 'admin/model/checkmk_downtime_edit.html'
     list_source_template_fields = (
+        ('instant_days', 'Days'),
+        ('instant_hours', 'Hours'),
         ('start_day_template', 'Start Day Template'),
         ('every_template', 'Every Template'),
         ('offset_days_template', 'Offset Days Template'),
@@ -2493,8 +2545,25 @@ class CheckmkDowntimeView(ListSourceViewMixin, RuleModelView):  # pylint: disabl
             'render_cmk_downtime_rule': HiddenField,
             'name': StringField,
         })
+        self.form_subdocuments = {
+            **(getattr(self, 'form_subdocuments', None) or {}),
+            'outcomes': {'form_subdocuments': {'': {
+                'form_args': DOWNTIME_FORM_ARGS,
+                'form_columns': DOWNTIME_FORM_COLUMNS,
+            }}},
+        }
 
         super().__init__(model, **kwargs)
+
+    def on_model_change(self, form, model, is_created):
+        """
+        Refuse an instant downtime without a length
+        """
+        for outcome in model.outcomes:
+            if outcome.downtime_type == 'instant' \
+                    and not (outcome.instant_days or outcome.instant_hours):
+                raise ValidationError("An instant downtime needs Days or Hours")
+        super().on_model_change(form, model, is_created)
 
     def is_accessible(self):
         """ Overwrite """

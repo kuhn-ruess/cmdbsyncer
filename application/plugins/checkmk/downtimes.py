@@ -4,6 +4,8 @@ Checkmk Downtime Sync
 
 import datetime
 import calendar
+import hashlib
+import json
 from rich.progress import Progress, SpinnerColumn, TimeElapsedColumn, MofNCompleteColumn
 
 from application.plugins.checkmk.cmk2 import CmkException, CMK2
@@ -99,6 +101,9 @@ class CheckmkDowntimeSync(CMK2):
         """
         Calculate the Downtime payload
         """
+        if is_instant(rule):
+            yield self.instant_downtime(rule, attributes)
+            return
         start_hour = int(render_jinja(rule['start_time_h'], **attributes))
         start_minute = int(render_jinja(rule['start_time_m'], **attributes))
         end_hour = int(render_jinja(rule['end_time_h'], **attributes))
@@ -109,9 +114,7 @@ class CheckmkDowntimeSync(CMK2):
         if start_day == 'today':
             now = datetime.datetime.now(datetime.timezone.utc)
             start_day = now.date()
-        every = rule['every']
-        if rule['every_template']:
-            every = render_jinja(rule['every_template'], **attributes)
+        every = rule_every(rule, attributes)
 
         duration = False
         if rule['duration_h']:
@@ -210,6 +213,23 @@ class CheckmkDowntimeSync(CMK2):
                 }
 
 
+    @staticmethod
+    def instant_downtime(rule, attributes):
+        """
+        An instant downtime: from now on for the days and hours of the rule
+        """
+        length = {}
+        for unit in ('days', 'hours'):
+            value = render_jinja(rule.get(f'instant_{unit}') or '', **attributes).strip()
+            length[unit] = int(value) if value else 0
+        start = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+        return {
+            "start": start,
+            "end": start + datetime.timedelta(**length),
+            "duration": False,
+            "comment": render_jinja(rule['downtime_comment'], **attributes),
+        }
+
     def set_downtime(self, host, downtime):
         """
         host: Hostname as in Checkmk
@@ -231,33 +251,60 @@ class CheckmkDowntimeSync(CMK2):
             self.dt_stats['created'] += 1
             print(f"\n{cc.OKGREEN} *{cc.ENDC} Set Downtime for "\
                   f"{data['start_time']} ({data['comment']})")
+            return True
         except CmkException as error:
             self.dt_stats['failed'] += 1
             self.log_details.append(("error", f"Downtime failed {error}"))
             print(f"\n{cc.WARNING} *{cc.ENDC} Downtime failed: "\
                   f"{error}")
+            return False
 
-    def do_hosts_downtimes(self, hostname, host_actions, attributes, current_downtimes):
+    # pylint: disable-next=too-many-arguments,too-many-positional-arguments
+    def do_hosts_downtimes(self, hostname, host_actions, attributes, current_downtimes,
+                           once_done=()):
         """
         Set the configured downtimes for one host that are not already
         present in Checkmk. ``current_downtimes`` is this host's slice of the
         downtimes ``run()`` read once up front in a single bulk query.
+        An "Only Once" outcome in ``once_done`` was set before and is
+        skipped. Returns the "Only Once" outcomes that are set now.
         """
+        done = set()
         try:
-            configured_downtimes = []
             for _rule_type, rules in host_actions.items():
                 for rule in rules:
-                    configured_downtimes += \
-                            list(self.calculate_configured_downtimes(rule, attributes['all']))
-
-            for downtime in configured_downtimes:
-                if downtime not in current_downtimes:
-                    self.set_downtime(hostname, downtime)
-                else:
-                    self.dt_stats['existing'] += 1
+                    once_key = None
+                    if is_instant(rule) or rule_every(rule, attributes['all']) == 'once':
+                        once_key = outcome_key(rule)
+                        if once_key in once_done:
+                            done.add(once_key)
+                            continue
+                    all_set = True
+                    for downtime in self.calculate_configured_downtimes(rule,
+                                                                        attributes['all']):
+                        if downtime not in current_downtimes \
+                                and not running_instant(rule, downtime, current_downtimes):
+                            all_set = self.set_downtime(hostname, downtime) and all_set
+                        else:
+                            self.dt_stats['existing'] += 1
+                    if once_key and all_set:
+                        done.add(once_key)
         except Exception as exp:  # pylint: disable=broad-exception-caught
             self.log_details.append(('error', f'{hostname}: Exception {exp}'))
             print(f"Exception for {hostname}: {exp}")
+            # Keep what was set before, a failed run forgets nothing
+            done |= set(once_done)
+        return done
+
+    def remember_once_downtimes(self, db_host, done):
+        """
+        Store the "Only Once" outcomes set on the host, see
+        Host.checkmk_once_downtimes
+        """
+        stored = (db_host.checkmk_once_downtimes or {}).get(self.account_id, [])
+        if sorted(done) != sorted(stored):
+            Host.objects(id=db_host.id).update(**{
+                f'set__checkmk_once_downtimes__{self.account_id}': sorted(done)})
 
     def run(self):
         """
@@ -283,17 +330,15 @@ class CheckmkDowntimeSync(CMK2):
                 hostname = db_host.hostname
                 progress.console.print(f"- Started for {hostname}")
                 attributes = self.get_attributes(db_host, 'checkmk')
-                if not attributes:
-                    progress.advance(task1)
-                    continue
-
                 # pylint: disable-next=no-member
-                host_actions = self.actions.get_outcomes(db_host, attributes['all'])
-                if not host_actions:
-                    progress.advance(task1)
-                    continue
-                self.do_hosts_downtimes(hostname, host_actions, attributes,
-                                        current_by_host.get(hostname, []))
+                host_actions = attributes and self.actions.get_outcomes(db_host,
+                                                                        attributes['all'])
+                done = set()
+                if host_actions:
+                    once_done = (db_host.checkmk_once_downtimes or {}).get(self.account_id, [])
+                    done = self.do_hosts_downtimes(hostname, host_actions, attributes,
+                                                   current_by_host.get(hostname, []), once_done)
+                self.remember_once_downtimes(db_host, done)
                 progress.advance(task1)
 
             # A row of a list rule sets its downtimes on the host it names.
@@ -374,6 +419,40 @@ class CheckmkDowntimeSync(CMK2):
                 "duration": _flexible_duration(extensions),
             })
         return by_host
+
+
+def rule_every(rule, attributes):
+    """
+    The Every of a downtime rule outcome, from the template if it has one
+    """
+    if rule.get('every_template'):
+        return render_jinja(rule['every_template'], **attributes)
+    return rule.get('every')
+
+
+def is_instant(rule):
+    """
+    True for an instant downtime outcome, it starts at the export
+    """
+    return rule.get('downtime_type') == 'instant'
+
+
+def running_instant(rule, downtime, current_downtimes):
+    """
+    True when an instant downtime with the same comment is still running,
+    so a list row does not set it on every run
+    """
+    return is_instant(rule) and any(x['comment'] == downtime['comment']
+                                    for x in current_downtimes)
+
+
+def outcome_key(rule):
+    """
+    A short key for a downtime rule outcome: the same settings give the
+    same key
+    """
+    text = json.dumps(dict(rule), sort_keys=True, default=str)
+    return hashlib.sha1(text.encode('utf-8')).hexdigest()[:16]
 
 
 def _flexible_duration(extensions):

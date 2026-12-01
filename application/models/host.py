@@ -173,6 +173,12 @@ class Host(HostLabelsMixin, db.Document):
 
     pool_site = db.StringField() # Checkmk site pool assignment (sticky), just Checkmk related
 
+    # Checkmk account id: the downtime rule outcomes with Every "Only Once"
+    # that were set on this host and still match it, so they are not set
+    # again. An outcome that stops matching is dropped and sets a new
+    # downtime once it matches again.
+    checkmk_once_downtimes = db.DictField()
+
     # Name of the Project this host belongs to (optional). Exports that
     # honour projects (currently the Checkmk host export) only push the
     # host to accounts the project's account filter allows — same scope

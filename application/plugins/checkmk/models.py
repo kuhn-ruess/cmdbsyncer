@@ -1118,20 +1118,20 @@ class CheckmkBiRule(ListSourceMixin, db.Document):
 #   .-- Checkmk Downtimes
 
 downtime_repeats = [
-   ('', 'Use Template'),
-   ('once', 'Only Once'),
-   ('day', 'Day'),
-   ('workday', 'Workday'),
-   ('week', 'Week'),
-   ('1.', '1. Selected Start Day of month'),
-   ('2.', '2. Selected Start Day of month'),
-   ('3.', '3. Selected Start Day of month'),
-   ('4.', '4. Selected Start Day of month'),
-   ('5.', '5. Selected Start Day of month'),
+   ('', 'From template'),
+   ('once', 'Only once'),
+   ('day', 'Every day'),
+   ('workday', 'Every workday (Mon to Fri)'),
+   ('week', 'Every week'),
+   ('1.', 'Monthly, 1st of the weekday'),
+   ('2.', 'Monthly, 2nd of the weekday'),
+   ('3.', 'Monthly, 3rd of the weekday'),
+   ('4.', 'Monthly, 4th of the weekday'),
+   ('5.', 'Monthly, 5th of the weekday'),
 ]
 
 days = [
-    ('', 'Use Template'),
+    ('', 'From template'),
     ('today', "Today"),
     ('mon', 'Monday'),
     ('tue', 'Tuesday'),
@@ -1144,14 +1144,20 @@ days = [
 
 
 offsets = [
-    ('', "On date"),
+    ('', "Not moved"),
     ('1', "1 day later"),
-    ('2', "2 day later"),
-    ('3', "3 day later"),
-    ('4', "4 day later"),
-    ('5', "5 day later"),
-    ('6', "6 day later"),
-    ('7', "7 day later"),
+    ('2', "2 days later"),
+    ('3', "3 days later"),
+    ('4', "4 days later"),
+    ('5', "5 days later"),
+    ('6', "6 days later"),
+    ('7', "7 days later"),
+]
+
+
+downtime_types = [
+    ('', 'Scheduled'),
+    ('instant', 'Instant: starts at the export, set once per host'),
 ]
 
 
@@ -1159,6 +1165,10 @@ class DowtimeRuleOutcome(db.EmbeddedDocument):
     """
     Checkmk Downtime
     """
+    # Empty (also on rules saved before) is a scheduled downtime
+    downtime_type = db.StringField(choices=downtime_types)
+    instant_days = db.StringField(max_length=255)
+    instant_hours = db.StringField(max_length=255)
     start_day = db.StringField(choices=days)
     start_day_template = db.StringField(max_length=120)
     every = db.StringField(choices=downtime_repeats)
