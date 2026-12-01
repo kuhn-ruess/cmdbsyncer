@@ -577,8 +577,18 @@ class NotificationRuleOutcome(db.EmbeddedDocument):
     multiply_by_list = db.BooleanField(default=False)
     multiply_list = db.StringField()
 
-    # Recipients
+    # Recipients, same names as the contact_selection slots in Checkmk
+    # except the contact groups.
     contact_group_recipients = db.StringField()
+    all_contacts_of_the_notified_object = db.BooleanField(default=False)
+    all_users = db.BooleanField(default=False)
+    all_users_with_an_email_address = db.BooleanField(default=False)
+    the_following_users = db.StringField()
+    explicit_email_addresses = db.StringField()
+    # Restrictions of the recipients: only those who are also members of
+    # these contact groups, or whose custom macros match.
+    restrict_by_contact_groups = db.StringField()
+    restrict_by_custom_macros = db.StringField()
 
     # Match: groups
     match_contact_groups = db.StringField()

@@ -1,0 +1,136 @@
+{# Recipients of a Checkmk notification rule outcome.
+
+   The fields sit in two fieldsets (see _NOTIFICATION_RECIPIENT_RULES):
+   Recipients with the checkboxes in one row, then Restrict. The line
+   below them sums up who gets the notification and follows every change,
+   also in outcomes added with the Add button. #}
+<style>
+fieldset.nrule-section {
+  margin: 8px 0;
+  padding: 4px 10px 0;
+  border: 1px solid var(--surface-border, #d7dbe0);
+  border-radius: 6px;
+}
+fieldset.nrule-section > legend {
+  width: auto;
+  margin-bottom: 0;
+  padding: 0 6px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+fieldset.nrule-section > small {
+  margin-top: 0;
+  margin-bottom: 6px;
+}
+.nrule-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5rem;
+  margin-bottom: 6px;
+}
+.nrule-flags > .form-group {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0;
+}
+.nrule-flags > .form-group > label {
+  order: 1;
+  font-weight: normal;
+}
+.nrule-summary {
+  margin: 0 0 12px;
+}
+</style>
+
+<script {{ admin_csp_nonce_attribute }}>
+(function () {
+  "use strict";
+
+  var FLAGS = [
+    ["all_contacts_of_the_notified_object", "all contacts of the host or service"],
+    ["all_users", "all users"],
+    ["all_users_with_an_email_address", "all users with an email address"]
+  ];
+  var LISTS = [
+    ["contact_group_recipients", "members of "],
+    ["the_following_users", "users "],
+    ["explicit_email_addresses", "addresses "]
+  ];
+  var RESTRICT = [
+    ["restrict_by_contact_groups", "also in "],
+    ["restrict_by_custom_macros", "with macros "]
+  ];
+
+  function input(block, name) {
+    return block.querySelector('[id$="-' + name + '"]');
+  }
+
+  function text(block, name) {
+    var element = input(block, name);
+    return element ? (element.value || "").trim() : "";
+  }
+
+  function parts(block, pairs) {
+    var out = [];
+    pairs.forEach(function (pair) {
+      var value = text(block, pair[0]);
+      if (value) {
+        out.push(pair[1] + value);
+      }
+    });
+    return out;
+  }
+
+  function update(block) {
+    var line = block.querySelector(".nrule-summary");
+    if (!line) {
+      return;
+    }
+    var who = [];
+    FLAGS.forEach(function (pair) {
+      var element = input(block, pair[0]);
+      if (element && element.checked) {
+        who.push(pair[1]);
+      }
+    });
+    who = who.concat(parts(block, LISTS));
+    var summary;
+    if (!who.length) {
+      summary = "No recipient set yet. Without one the rule is not created.";
+    } else {
+      summary = "Notifies " + who.join(", ");
+      var only = parts(block, RESTRICT);
+      if (only.length) {
+        summary += ", only those " + only.join(" and ");
+      }
+      summary += ".";
+    }
+    if (line.textContent !== summary) {
+      line.textContent = summary;
+    }
+  }
+
+  function updateAll() {
+    document.querySelectorAll(".nrule-recipients").forEach(function (block) {
+      if (!block.closest("[id*='__prefix__']") && !block.querySelector("[id*='__prefix__']")) {
+        update(block);
+      }
+    });
+  }
+
+  function onChange(event) {
+    var block = event.target.closest && event.target.closest(".nrule-recipients");
+    if (block) {
+      update(block);
+    }
+  }
+
+  document.addEventListener("input", onChange);
+  document.addEventListener("change", onChange);
+  // Outcomes added with the Add button
+  var form = document.querySelector("form.admin-form") || document.body;
+  new MutationObserver(updateAll).observe(form, {childList: true, subtree: true});
+  updateAll();
+})();
+</script>

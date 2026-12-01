@@ -488,14 +488,13 @@ class TestCheckmkNotificationRuleSync(_SyncTestCase):
         self.assertEqual(ids, ['mine-1'])
 
     def test_diff_creates_new_and_deletes_orphan(self):
-        desired = [
-            {'rule_config': _cfg(['ops'])},
-            {'rule_config': _cfg(['dba'])},
-        ]
-        existing = [
-            {'id': 'keep-id', 'rule_config': _cfg(['ops'])},
-            {'id': 'orphan-id', 'rule_config': _cfg(['legacy'])},
-        ]
+        """A rule built by another syncer rule is never rewritten."""
+        new, orphan = _cfg(['dba']), _cfg(['legacy'])
+        new['rule_properties']['description'] += f" - New [{'b' * 24}]"
+        orphan['rule_properties']['description'] += f" - Old [{'a' * 24}]"
+        desired = [{'rule_config': _cfg(['ops'])}, {'rule_config': new}]
+        existing = [{'id': 'keep-id', 'rule_config': _cfg(['ops'])},
+                    {'id': 'orphan-id', 'rule_config': orphan}]
 
         created, updated, deleted = self._apply(desired, existing)
 
@@ -940,6 +939,52 @@ class TestParameterSetAgainstCheckmk(_SyncTestCase):
         self._export(self._desired(params=['https://hook', 'team-c']))
         self.assertEqual(self.cmk.writes, [])
         self.assertEqual(self.cmk.set_of(rule_id), 'chosen-by-hand')
+
+
+class TestRecipientChange(_SyncTestCase):
+    """Other recipients for a rule already in Checkmk update that rule."""
+
+    SOURCE = {'name': 'Ops', 'id': '0123456789abcdef01234567'}
+
+    def _export(self, cmk, outcome):
+        with patch('application.plugins.checkmk.notification_rules.render_jinja',
+                   side_effect=_real_render), \
+             patch.object(self.sync, 'request', side_effect=cmk.request):
+            body = self.sync._render_rule(outcome, {'cmk_contact_group': 'ops'},
+                                          'cmdbsyncer_42 - DO NOT EDIT')
+            self.sync._diff_and_apply(
+                [body], self.sync._fetch_existing_rules('cmdbsyncer_42'))
+
+    def test_changed_recipients_update_the_rule_exported_before(self):
+        """A rule exported by old code, then changed twice: PUT each time."""
+        cmk = _FakeCheckmk()
+        self._export(cmk, _make_outcome())
+        rule_id = cmk.only_rule()
+        cmk.writes.clear()
+        self._export(cmk, _make_outcome(
+            _source_rule=self.SOURCE, contact_group_recipients='',
+            all_contacts_of_the_notified_object=True,
+            explicit_email_addresses='{{cmk_contact_group}}@example.com'))
+        first = self._enabled_recipients(cmk, rule_id)
+        self._export(cmk, _make_outcome(
+            _source_rule=self.SOURCE, restrict_by_contact_groups='oncall',
+            contact_group_recipients='{{cmk_contact_group}}_PAGER',
+            the_following_users='alice, bob'))
+
+        self.assertEqual(cmk.writes,
+                         [('PUT', f'/objects/notification_rule/{rule_id}')] * 2)
+        self.assertEqual(first, {'all_contacts_of_the_notified_object': None,
+                                 'explicit_email_addresses': ['ops@example.com']})
+        self.assertEqual(self._enabled_recipients(cmk, rule_id), {
+            'members_of_contact_groups': ['ops_PAGER'],
+            'restrict_by_contact_groups': ['oncall'],
+            'the_following_users': ['alice', 'bob']})
+
+    @staticmethod
+    def _enabled_recipients(cmk, rule_id):
+        return {key: slot.get('value') for key, slot
+                in cmk.rules[rule_id][0]['contact_selection'].items()
+                if slot['state'] == 'enabled'}
 
 
 class TestNotificationRuleLoop(_SyncTestCase):

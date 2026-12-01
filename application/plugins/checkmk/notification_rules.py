@@ -9,6 +9,7 @@ by default, ``True`` for selected ones).
 """
 import ast
 import json
+import re
 
 from rich.progress import Progress, SpinnerColumn, TimeElapsedColumn, MofNCompleteColumn
 
@@ -127,10 +128,13 @@ class NotificationRuleAction(Rule):
     """Collects matching ``CheckmkNotificationRule`` outcomes for one host."""
     name = "Checkmk -> Notification Rules"
 
-    def add_outcomes(self, _rule, rule_outcomes, outcomes):
+    def add_outcomes(self, rule, rule_outcomes, outcomes):
         outcomes.setdefault('rules', [])
+        # The syncer rule an outcome comes from goes into the description
+        # of the Checkmk rules it builds, so a changed rule is found again.
+        source = {'name': rule['name'], 'id': str(rule['_id'])} if rule else None
         for outcome in rule_outcomes:
-            outcomes['rules'].append(outcome)
+            outcomes['rules'].append({**outcome, SOURCE_KEY: source})
         return outcomes
 
 
@@ -157,8 +161,37 @@ MATCH_FIELDS = (
     'match_contacts',
 )
 
+# Outcome fields that restrict the recipients, same names as the
+# contact_selection slots in Checkmk.
+RESTRICT_FIELDS = (
+    'restrict_by_contact_groups',
+    'restrict_by_custom_macros',
+)
+
+# Recipients besides the contact groups, same names as the
+# contact_selection slots in Checkmk: users and mail addresses as
+# comma-separated Jinja fields, the others as checkboxes.
+RECIPIENT_FIELDS = (
+    'the_following_users',
+    'explicit_email_addresses',
+)
+RECIPIENT_FLAGS = (
+    'all_contacts_of_the_notified_object',
+    'all_users',
+    'all_users_with_an_email_address',
+)
+
+RENDERED_FIELDS = MATCH_FIELDS + RESTRICT_FIELDS + RECIPIENT_FIELDS
+
 JINJA_FIELDS = ('multiply_list', 'notification_parameters',
-                'contact_group_recipients') + MATCH_FIELDS
+                'contact_group_recipients') + RENDERED_FIELDS
+
+# Outcome key holding the syncer rule an outcome comes from, see
+# NotificationRuleAction.add_outcomes.
+SOURCE_KEY = '_source_rule'
+
+# The id of the syncer rule at the end of a rule description.
+_SOURCE_ID = re.compile(r'\[([0-9a-f]{24})\]$')
 
 
 def _field_value(outcome, field):
@@ -346,6 +379,75 @@ def _render(value, context):
     return render_jinja(value, **context).strip()
 
 
+def _rule_description(marker_full, source):
+    """
+    Description of a rule built from the syncer rule ``source``: the
+    marker, then the name and id of that rule. A rule without a source
+    carries the bare marker, the way every rule did before.
+    """
+    if not source:
+        return marker_full
+    return f"{marker_full} - {source['name']} [{source['id']}]"
+
+
+def _source_id(rule_config):
+    """Id of the syncer rule a rule body comes from, None if unknown."""
+    description = (rule_config.get('rule_properties', {}) or {}).get(
+        'description', '') or ''
+    found = _SOURCE_ID.search(description)
+    return found.group(1) if found else None
+
+
+def _without_description(rule_config):
+    """A rule body without its description."""
+    reduced = dict(rule_config)
+    reduced['rule_properties'] = {
+        key: value
+        for key, value in (rule_config.get('rule_properties', {}) or {}).items()
+        if key != 'description'}
+    return reduced
+
+
+def _similarity(ours, theirs):
+    """Number of recipient and condition slots two rule bodies share."""
+    same = 0
+    for section in ('contact_selection', 'conditions'):
+        mine = ours.get(section, {}) or {}
+        other = theirs.get(section, {}) or {}
+        same += sum(1 for key in set(mine) | set(other)
+                    if mine.get(key) == other.get(key))
+    return same
+
+
+def _contact_selection(recipients, recipient_flags, rendered):
+    """
+    The dense contact_selection block: every slot present, the ones the
+    outcome sets enabled. Unset slots stay disabled, so a rule with only
+    contact groups renders the same block it always did.
+    """
+    contact_selection = {
+        key: {'state': 'disabled'} for key in CONTACT_SELECTION_KEYS
+    }
+    for flag in recipient_flags:
+        contact_selection[flag] = {'state': 'enabled'}
+    if recipients:
+        contact_selection['members_of_contact_groups'] = {
+            'state': 'enabled', 'value': recipients,
+        }
+    for key in RECIPIENT_FIELDS + ('restrict_by_contact_groups',):
+        values = _split_csv(rendered.get(key))
+        if values:
+            contact_selection[key] = {'state': 'enabled', 'value': values}
+    macros = [{'macro_name': entry['key'], 'match_regex': entry['value']}
+              for entry in _split_kv_list(
+                  rendered.get('restrict_by_custom_macros'))]
+    if macros:
+        contact_selection['restrict_by_custom_macros'] = {
+            'state': 'enabled', 'value': macros,
+        }
+    return contact_selection
+
+
 def _canonical(value):
     """Recursively canonicalize a structure for stable hashing."""
     if isinstance(value, dict):
@@ -361,10 +463,12 @@ class CheckmkNotificationRuleSync(CMK2):
 
     Identification of syncer-owned rules happens via the rule's
     description field, which we set to ``cmdbsyncer_<account_id> - DO
-    NOT EDIT`` on every rule we create. There is no hash in that field
-    — the diff compares the actual rule_config bodies, so manual
-    changes to one of our rules in CMK are detected and corrected on
-    the next run.
+    NOT EDIT - <syncer rule name> [<syncer rule id>]`` on every rule we
+    write. There is no hash in that field — the diff compares the
+    actual rule_config bodies, so manual changes to one of our rules in
+    CMK are detected and corrected on the next run. A changed rule is
+    rewritten in place, see `_pair_rank`; the id of the syncer rule
+    keeps that from taking a rule another syncer rule built.
 
     The notification method is the one exception: Checkmk stores its
     parameters in a separate, admin-owned parameter set and binds a
@@ -490,7 +594,9 @@ class CheckmkNotificationRuleSync(CMK2):
         for outcome in (actions or {}).get('rules', []):
             for body in self._render_outcome(outcome, attributes,
                                              marker_full, hostname):
-                key = _canonical(body['rule_config'])
+                # Two syncer rules building the same rule make one rule,
+                # whichever of them names it.
+                key = _canonical(_without_description(body['rule_config']))
                 if key in seen:
                     continue
                 seen.add(key)
@@ -541,7 +647,8 @@ class CheckmkNotificationRuleSync(CMK2):
         """
         Turn one matched outcome into a fully rendered API rule body.
         Returns None when:
-          - no recipients render (would be a silent no-op rule), or
+          - contact group recipients are set but render empty, or no
+            recipient is set at all (would be a silent no-op rule), or
           - the admin set match_contact_groups but it renders empty
             (would otherwise produce a nonsense match like ``''`` and
             recipients like ``_ALARM`` for hosts missing the label).
@@ -554,15 +661,20 @@ class CheckmkNotificationRuleSync(CMK2):
             ]
             rendered = {
                 key: _render(outcome.get(key, ''), attributes)
-                for key in MATCH_FIELDS
+                for key in RENDERED_FIELDS
             }
         except Exception as exp:  # pylint: disable=broad-except
             logger.warning("Notification render error: %s", exp)
             self._note_skip(f"render error: {exp}", hostname)
             return None
 
-        if not recipients:
+        recipient_flags = [flag for flag in RECIPIENT_FLAGS if outcome.get(flag)]
+        if outcome.get('contact_group_recipients') and not recipients:
             self._note_skip("no contact group recipients rendered", hostname)
+            return None
+        if not recipients and not recipient_flags and \
+                not any(rendered[key] for key in RECIPIENT_FIELDS):
+            self._note_skip("no recipients set", hostname)
             return None
         # If the admin specified a contact-group match template but it
         # renders empty (host missing the label), skip — otherwise the
@@ -579,11 +691,12 @@ class CheckmkNotificationRuleSync(CMK2):
             return None
 
         rule_config = self._build_rule_config(
-            marker_full=marker_full,
+            marker_full=_rule_description(marker_full, outcome.get(SOURCE_KEY)),
             disabled=bool(outcome.get('disable_rule')),
             notification_method=outcome.get('notification_method') or 'mail',
             notification_parameters=plugin_params,
             recipients=recipients,
+            recipient_flags=recipient_flags,
             rendered=rendered,
             host_event_types=list(outcome.get('match_host_event_types') or []),
             service_event_types=list(outcome.get('match_service_event_types') or []),
@@ -593,7 +706,7 @@ class CheckmkNotificationRuleSync(CMK2):
     # pylint: disable=too-many-arguments,too-many-positional-arguments
     def _build_rule_config(self, marker_full, disabled,
                            notification_method, notification_parameters,
-                           recipients, rendered,
+                           recipients, recipient_flags, rendered,
                            host_event_types,
                            service_event_types):
         """
@@ -604,14 +717,10 @@ class CheckmkNotificationRuleSync(CMK2):
         the full default skeleton and selectively enable only the
         slots the admin actually filled in. Drift (admin tweaked a
         slot in CMK) shows up as ``deep_compare`` mismatch on the next
-        diff and triggers DELETE+POST.
+        diff and rewrites the rule in place.
         """
-        contact_selection = {
-            key: {'state': 'disabled'} for key in CONTACT_SELECTION_KEYS
-        }
-        contact_selection['members_of_contact_groups'] = {
-            'state': 'enabled', 'value': recipients,
-        }
+        contact_selection = _contact_selection(
+            recipients, recipient_flags, rendered)
 
         conditions = {key: {'state': 'disabled'} for key in CONDITION_KEYS}
 
@@ -748,6 +857,8 @@ class CheckmkNotificationRuleSync(CMK2):
         """
         slot = (rule_config.get('contact_selection', {}) or {}).get(
             'members_of_contact_groups', {}) or {}
+        if slot.get('state') == 'disabled':
+            return ()
         return tuple(sorted(slot.get('value') or []))
 
     def _comparable(self, rule_config):
@@ -768,14 +879,37 @@ class CheckmkNotificationRuleSync(CMK2):
             'plugin_name': self.plugin_name(rule_config)}
         return reduced
 
+    def _pair_rank(self, body, cmk):
+        """
+        How well a Checkmk rule fits a changed rule body, higher is
+        better; None when it must not be rewritten into it.
+
+        A rule that names its syncer rule is only ever rewritten for that
+        syncer rule. A rule exported before the description named one is
+        open to every body. Then come, in this order: the same content
+        apart from the description, the same syncer rule, the same
+        contact groups, the same plug-in, the most slots in common.
+        """
+        ours, theirs = body['rule_config'], cmk['rule_config']
+        their_source = _source_id(theirs)
+        if their_source and their_source != _source_id(ours):
+            return None
+        return (
+            deep_compare(_without_description(self._comparable(ours)),
+                         _without_description(self._comparable(theirs))),
+            their_source is not None,
+            self._recipients(ours) == self._recipients(theirs),
+            self.plugin_name(ours) == self.plugin_name(theirs),
+            _similarity(ours, theirs),
+        )
+
     def _diff_and_apply(self, desired, existing):
         unmatched_existing = list(existing)
         changed = []
         # Identical rules are paired first, across all of them. Pairing a
-        # changed rule by its recipients before that could take the
-        # Checkmk rule of an unchanged sibling shipping to the same
-        # groups — both would then be rewritten and trade the method
-        # settings the admin attached to each of them.
+        # changed rule before that could take the Checkmk rule of an
+        # unchanged sibling — both would then be rewritten and trade the
+        # method settings the admin attached to each of them.
         for body in desired:
             our_cfg = self._comparable(body['rule_config'])
             match = next((cmk for cmk in unmatched_existing
@@ -786,25 +920,27 @@ class CheckmkNotificationRuleSync(CMK2):
                 changed.append(body)
             else:
                 unmatched_existing.remove(match)
-        to_update = []
-        to_create = []
-        for body in changed:
-            # Rewrite the rule that ships to the same recipients instead
-            # of deleting it and creating a new one — a fresh rule would
-            # lose the notification method settings the admin attached
-            # to it in Checkmk. One with the same plug-in is preferred,
-            # its settings are the ones that still apply.
-            candidates = [cmk for cmk in unmatched_existing
-                          if self._recipients(cmk['rule_config']) ==
-                          self._recipients(body['rule_config'])]
-            candidates.sort(key=lambda cmk, body=body:
-                            self.plugin_name(cmk['rule_config']) !=
-                            self.plugin_name(body['rule_config']))
-            if candidates:
-                unmatched_existing.remove(candidates[0])
-                to_update.append((candidates[0], body))
-            else:
-                to_create.append(body)
+        # A changed rule rewrites the Checkmk rule that fits it best (see
+        # _pair_rank) instead of deleting it and creating a new one: a
+        # fresh rule would lose the notification method settings the
+        # admin attached to it in Checkmk. Best fits are paired first.
+        ranked = sorted(
+            ((rank, body_idx, cmk_idx)
+             for body_idx, body in enumerate(changed)
+             for cmk_idx, cmk in enumerate(unmatched_existing)
+             if (rank := self._pair_rank(body, cmk)) is not None),
+            key=lambda entry: entry[0], reverse=True)
+        paired = {}
+        for _rank, body_idx, cmk_idx in ranked:
+            if body_idx not in paired and cmk_idx not in paired.values():
+                paired[body_idx] = cmk_idx
+        to_update = [(unmatched_existing[paired[idx]], body)
+                     for idx, body in enumerate(changed) if idx in paired]
+        to_create = [body for idx, body in enumerate(changed)
+                     if idx not in paired]
+        used = set(paired.values())
+        unmatched_existing = [cmk for idx, cmk in enumerate(unmatched_existing)
+                              if idx not in used]
         to_delete = unmatched_existing
 
         print(f"\n{CC.HEADER}Apply Diff{CC.ENDC}")
@@ -827,10 +963,16 @@ class CheckmkNotificationRuleSync(CMK2):
     def _describe(self, rule_config):
         """
         Short human identity of a rule body: notification plugin and
-        the contact groups it ships to. The rule id says nothing to an
-        admin reading a dry run.
+        whom it ships to. The rule id says nothing to an admin reading a
+        dry run.
         """
-        recipients = ', '.join(self._recipients(rule_config)) or 'no recipients'
+        selection = rule_config.get('contact_selection', {}) or {}
+        recipients = ', '.join(
+            ', '.join(slot['value']) if isinstance(slot.get('value'), list)
+            else key
+            for key, slot in selection.items()
+            if (slot or {}).get('state') == 'enabled'
+            and not key.startswith('restrict_by_')) or 'no recipients'
         return f"{self.plugin_name(rule_config)} -> {recipients}"
 
     def _report_dry_run(self, to_delete, to_update, to_create):

@@ -2670,6 +2670,17 @@ _NOTIFICATION_LIST_LABELS = [
     ('match_only_during_time_period', 'Filter Time Period'),
     ('match_service_levels', 'Filter Service Levels (host or service)'),
     ('match_contacts', 'Filter Contacts'),
+    ('the_following_users', 'The Following Users'),
+    ('explicit_email_addresses', 'Explicit Email Addresses'),
+    ('restrict_by_contact_groups', 'Restrict by Contact Groups'),
+    ('restrict_by_custom_macros', 'Restrict by Custom Macros'),
+]
+
+# Recipients that are a checkbox in Checkmk.
+_NOTIFICATION_RECIPIENT_FLAGS = [
+    ('all_contacts_of_the_notified_object', 'All Contacts of the Notified Object'),
+    ('all_users', 'All Users'),
+    ('all_users_with_an_email_address', 'All Users with an Email Address'),
 ]
 
 # Placeholder hints for the Jinja rendered outcome fields. All of them
@@ -2678,8 +2689,6 @@ _NOTIFICATION_LIST_LABELS = [
 _NOTIFICATION_LOOP_HINT = ' | in loop mode {{name}} is the current entry'
 
 _NOTIFICATION_PLACEHOLDERS = {
-    'contact_group_recipients':
-        'Comma-separated CG names, Jinja. e.g. {{cmk_contact_group}}_ALARM',
     'match_contact_groups':
         'Comma-separated CG names, Jinja. e.g. {{cmk_contact_group}}',
     'match_host_groups': 'Comma-separated host group names, Jinja',
@@ -2699,6 +2708,25 @@ _NOTIFICATION_PLACEHOLDERS = {
     'match_contacts': 'Comma-separated user IDs, Jinja',
 }
 
+# Help text and example of the recipient fields. All take Jinja and a
+# comma-separated list.
+_NOTIFICATION_RECIPIENT_HELP = {
+    'contact_group_recipients': (
+        'Members of these contact groups.',
+        'e.g. {{cmk_contact_group}}_ALARM, admins'),
+    'the_following_users': ('Checkmk user IDs.', 'e.g. alice, bob'),
+    'explicit_email_addresses': (
+        'Addresses that get the notification directly.',
+        'e.g. oncall@example.com'),
+    'restrict_by_contact_groups': (
+        'Only recipients who are also in one of these contact groups.',
+        'e.g. linux_admins'),
+    'restrict_by_custom_macros': (
+        'Only recipients whose custom macros match all pairs '
+        'of macro_name:regex.',
+        'e.g. PAGER:^yes$'),
+}
+
 
 def _filter_block(title, fields):
     """
@@ -2716,13 +2744,36 @@ def _filter_block(title, fields):
             rules.HTML('</details>')]
 
 
+# Recipients as in Checkmk: who gets the notification, then what narrows
+# them down. Layout and summary line in _notification_recipients.html.
+_NOTIFICATION_RECIPIENT_RULES = [
+    rules.HTML('<div class="nrule-recipients">'
+               '<fieldset class="nrule-section"><legend>Recipients</legend>'
+               '<small class="form-text text-muted">Who gets the notification. '
+               'At least one is needed, they can be combined.</small>'
+               '<div class="nrule-flags">'),
+    *(rules.Field(flag) for flag, _label in _NOTIFICATION_RECIPIENT_FLAGS),
+    rules.HTML('</div>'),
+    rules.Field('contact_group_recipients'),
+    rules.Field('the_following_users'),
+    rules.Field('explicit_email_addresses'),
+    rules.HTML('</fieldset>'
+               '<fieldset class="nrule-section"><legend>Restrict</legend>'
+               '<small class="form-text text-muted">Optional. Only the '
+               'recipients above who also match.</small>'),
+    rules.Field('restrict_by_contact_groups'),
+    rules.Field('restrict_by_custom_macros'),
+    rules.HTML('</fieldset><small class="form-text text-muted nrule-summary">'
+               '</small></div>'),
+]
+
 # The outcome form: what to send and to whom first, then the filters in
 # blocks. A block that holds a value opens on load (see
 # _notification_filter_blocks.html).
 _NOTIFICATION_OUTCOME_RULES = [
     rules.Field('notification_method'),
     rules.Field('notification_parameters'),
-    rules.Field('contact_group_recipients'),
+    *_NOTIFICATION_RECIPIENT_RULES,
     rules.Field('multiply_by_list'),
     rules.Field('multiply_list'),
     *_filter_block('Event Types and Service Levels', (
@@ -2762,6 +2813,9 @@ def _render_notification_rule(_view, _context, model, _name):
             rows.append(('One rule per entry of', entry.multiply_list))
         if entry.contact_group_recipients:
             rows.append(('Recipients', entry.contact_group_recipients))
+        for field, label in _NOTIFICATION_RECIPIENT_FLAGS:
+            if getattr(entry, field, False):
+                rows.append((label, 'yes'))
         for field, label in _NOTIFICATION_LIST_LABELS:
             value = getattr(entry, field, None)
             if value:
@@ -3094,6 +3148,10 @@ class CheckmkNotificationRuleView(ListSourceViewMixin, RuleModelView):  # pylint
         form_args['match_host_event_types'] = {'label': 'Filter Host Event Types'}
         form_args['match_service_event_types'] = {'label': 'Filter Service Event Types'}
         form_args['disable_rule'] = {'label': 'Disable Rule'}
+        for field, label in _NOTIFICATION_RECIPIENT_FLAGS:
+            form_args[field] = {'label': label}
+        for field, (help_text, _example) in _NOTIFICATION_RECIPIENT_HELP.items():
+            form_args[field]['description'] = f'{help_text} Comma-separated, Jinja.'
         base_config.update({
             'outcomes': {
                 'form_subdocuments': {
@@ -3105,6 +3163,11 @@ class CheckmkNotificationRuleView(ListSourceViewMixin, RuleModelView):  # pylint
                             **{
                                 field: {'placeholder': hint + _NOTIFICATION_LOOP_HINT}
                                 for field, hint in _NOTIFICATION_PLACEHOLDERS.items()
+                            },
+                            **{
+                                field: {'placeholder': example}
+                                for field, (_help, example)
+                                in _NOTIFICATION_RECIPIENT_HELP.items()
                             },
                             'multiply_list': {
                                 'placeholder': (
