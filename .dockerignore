@@ -50,3 +50,4 @@ coverage.xml
 docker-compose.local.yml
 docker-compose.pentest.yml
 Dockerfile.local
+ansible_custom/
