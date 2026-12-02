@@ -130,3 +130,4 @@ venv.bak/
 .mypy_cache/
 .vscode
 *.vim
+ansible_custom/

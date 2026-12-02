@@ -36,7 +36,7 @@ from .models import (
     AnsibleRewriteAttributesRule,
     ensure_default_project,
 )
-from .rules import AnsibleVariableRule
+from .rules import AnsibleVariableRule, InventoryHostSelection
 from .inventory import AnsibleInventory
 from .site_syncer import SyncSites
 
@@ -82,6 +82,7 @@ def load_rules(project=None):
         'rewrite': attribute_rewrite,
         'actions': ansible_rules,
         'cache_key': f'ansible{project_suffix}',
+        'project': project,
     }
 #.
 #   .-- Debug Host — shared backend for CLI + HTML debug page
@@ -124,6 +125,9 @@ def get_ansible_debug_data(hostname, project_name=None):
             if key in hidden_fields:
                 value = extra_attributes[key] or ''
                 extra_attributes[key] = f"HIDDEN...{value[-3:]}" if value else 'HIDDEN'
+        if not InventoryHostSelection(rules['project']).selects(hostname, attributes['all']):
+            extra_attributes['ignore_host'] = \
+                'not matched by the conditions of the Inventory Project'
 
     rule_logs['CustomAttributes'] = syncer.custom_attributes.debug_result()
     rule_logs['filter'] = rules['filter'].debug_result()
@@ -338,6 +342,7 @@ def _build_ansible_provider(project=None):
     syncer.rewrite = rules['rewrite']
     syncer.actions = rules['actions']
     syncer.cache_key = rules['cache_key']
+    syncer.selection = InventoryHostSelection(rules['project'])
     return syncer
 
 

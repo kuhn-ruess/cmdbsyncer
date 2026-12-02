@@ -20,6 +20,9 @@ class AnsibleInventory(Plugin):
     # Cache slot prefix of the attribute set. Set per project by the
     # provider, so two projects never serve each other's cached values.
     cache_key = "ansible"
+    # The conditions of the project, which hosts are in the inventory.
+    # Set by the provider, None takes every host.
+    selection = None
 
 
     def get_host_data(self, db_host, attributes, persist_cache=True):
@@ -38,12 +41,15 @@ class AnsibleInventory(Plugin):
         once at the end, instead of once per engine.
         """
         attributes = self.get_attributes(db_host, self.cache_key, persist_cache=False)
+        selected = bool(attributes) and (
+            self.selection is None
+            or self.selection.selects(db_host.hostname, attributes['all']))
         extra_attributes = {}
-        if attributes:
+        if selected:
             extra_attributes = self.get_host_data(db_host, attributes['all'],
                                                   persist_cache=False)
         self.flush_host_cache(db_host)
-        if not attributes or 'ignore_host' in extra_attributes:
+        if not selected or 'ignore_host' in extra_attributes:
             return False
         # A new dict: the filtered set is the cached one of the host
         return self._convert_string_booleans(
@@ -83,9 +89,13 @@ class AnsibleInventory(Plugin):
             query = Host.get_export_hosts()
             if show_status:
                 task1 = progress.add_task("Calculating Variables", total=query.count())
+            # A project that names its hosts by conditions keeps them also
+            # without variables. Without conditions only hosts some rule gave
+            # variables are in, as ever, so playbooks reach no new hosts.
+            named = bool(self.selection and self.selection.rules)
             for db_host in query:
                 inventory = self.get_host_vars(db_host)
-                if inventory:
+                if inventory or (named and inventory is not False):
                     data['_meta']['hostvars'][db_host.hostname] = inventory
                     data['all']['hosts'].append(db_host.hostname)
                 if show_status:

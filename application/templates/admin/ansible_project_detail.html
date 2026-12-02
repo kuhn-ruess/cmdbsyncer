@@ -151,6 +151,42 @@
 
 {% set return_url = url_for('ansibleproject.project_detail', project_id=project.pk) %}
 
+<div class="project-section">
+  <div class="project-section-head">
+    <div>
+      <h3><i class="fa fa-server"></i>Hosts in this inventory</h3>
+      <div class="desc">
+        {% if host_conditions %}
+        <span class="badge badge-{{ host_conditions.typ_css }}">{{ host_conditions.typ }}</span>
+        <span class="rule-chips" style="display:inline-flex;">
+          {% for cond in host_conditions.chips %}
+          <span class="rule-chip" title="{{ cond.key }} {{ cond.match }} {{ cond.value }}">
+            <span class="k">{{ cond.key }}</span>
+            <span class="m">{{ cond.match }}</span>
+            {% if cond.value %}<span class="v">{{ cond.value }}</span>{% endif %}
+          </span>
+          {% endfor %}
+        </span>
+        {% else %}
+        No conditions: every host is in this inventory.
+        {% endif %}
+      </div>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="inventoryHostsReload"
+              title="Ask the inventory again">
+        <i class="fa fa-refresh"></i> Reload
+      </button>
+      <a class="btn btn-sm btn-primary"
+         href="{{ url_for('ansibleproject.edit_view', id=project.pk, url=return_url) }}">
+        <i class="fa fa-pencil"></i> Edit hosts
+      </a>
+    </div>
+  </div>
+  <div style="padding: 10px 14px;" id="inventoryHosts"
+       data-url="{{ url_for('ansibleplaybookrun.hosts', provider=provider_name) }}"></div>
+</div>
+
 {% for section in sections %}
 <div class="project-section">
   <div class="project-section-head">
@@ -274,4 +310,18 @@
   {% endif %}
 </div>
 {% endfor %}
+{% endblock %}
+
+{% block tail %}
+{{ super() }}
+{% include 'admin/ansible_hosts_preview.html' %}
+<script>
+(function() {
+  var box = document.getElementById('inventoryHosts');
+  var hosts = new AnsibleHostList(box, true);
+  var load = function() { hosts.load(box.dataset.url); };
+  document.getElementById('inventoryHostsReload').addEventListener('click', load);
+  load();
+})();
+</script>
 {% endblock %}

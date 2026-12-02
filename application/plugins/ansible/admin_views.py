@@ -45,20 +45,20 @@ def register_admin_views(admin):
     """
     Register Flask-Admin views for the Ansible plugin.
 
-    Menu layout follows the workflow: the Projects hub first, then the two
+    Menu layout follows the workflow: the Inventory Projects hub first, then the two
     run actions, then all four rule types grouped under one 'Rules'
     sub-category (so no single rule type floats at the top level next to
     the actions).
 
       Ansible
-        ├─ Projects        (hub — rules grouped per project)
+        ├─ Inventory Projects (hub — rules grouped per project)
         ├─ Run Playbook
         ├─ Run History
         └─ Rules
-             ├─ Filter
+             ├─ Host Attributes (filter rules)
              ├─ Rewrite Attributes
-             ├─ Ansible Attributes
-             └─ Playbook Fire Rules
+             ├─ Variables
+             └─ Automatic Runs (playbook fire rules)
     """
     admin.add_sub_category(name="Ansible", parent_name="Modules")
     register_module_menu(admin, "Ansible")
@@ -66,7 +66,7 @@ def register_admin_views(admin):
     admin.add_view(
         AnsibleProjectView(
             AnsibleProject,
-            name="Projects",
+            name="Inventory Projects",
             category="Ansible",
             menu_icon_type='fa',
             menu_icon_value='fa-folder',
@@ -96,7 +96,7 @@ def register_admin_views(admin):
     admin.add_view(
         AnsibleFilterRuleView(
             AnsibleFilterRule,
-            name="Filter",
+            name="Host Attributes",
             category="Rules",
             menu_icon_type='fa',
             menu_icon_value='fa-filter',
@@ -114,7 +114,7 @@ def register_admin_views(admin):
     admin.add_view(
         AnsibleCustomVariablesView(
             AnsibleCustomVariablesRule,
-            name="Ansible Attributes",
+            name="Variables",
             category="Rules",
             menu_icon_type='fa',
             menu_icon_value='fa-tags',
@@ -123,7 +123,7 @@ def register_admin_views(admin):
     admin.add_view(
         AnsiblePlaybookFireRuleView(
             AnsiblePlaybookFireRule,
-            name="Playbook Fire Rules",
+            name="Automatic Runs",
             category="Rules",
             menu_icon_type='fa',
             menu_icon_value='fa-bolt',

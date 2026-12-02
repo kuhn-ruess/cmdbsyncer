@@ -4,7 +4,7 @@ Ansible Rule Views
 from datetime import datetime
 
 from bson import ObjectId
-from flask import abort, flash, redirect, request, url_for
+from flask import abort, flash, jsonify, redirect, request, url_for
 from flask_admin import BaseView, expose
 from flask_admin.contrib.mongoengine.filters import FilterEqual, FilterLike
 from flask_admin.form import rules as form_rules
@@ -16,6 +16,7 @@ from wtforms.validators import Regexp
 from application.modules.inventory import list_inventory_providers
 from application.modules.rule.views import (
     FiltereModelView,
+    form_subdocuments_template,
     RewriteAttributeView,
     RuleModelView,
     _modern_rule_form,
@@ -24,6 +25,8 @@ from application.modules.rule.views import (
 )
 from application.modules.rule.list_source_views import ListSourceViewMixin
 from application.views.default import DefaultModelView
+from application.views._form_sections import modern_form, section
+from application.plugins.checkmk.ssh_key import check_ssh_private_key
 
 from application.modules.rule.models import (
     condition_types,
@@ -32,6 +35,7 @@ from application.modules.rule.models import (
 )
 
 from .models import (
+    DEFAULT_PROJECT_NAME,
     AnsibleCustomVariablesRule,
     AnsibleFilterRule,
     AnsiblePlaybookFireRule,
@@ -43,8 +47,11 @@ from .models import (
 from . import cmk_sites_ssh_key
 from .seed import SEED_TEMPLATES, seed_project
 from .runner import (
+    CUSTOM_PREFIX,
     _ansible_dir,
+    _custom_ansible_dir,
     available_playbooks,
+    cached_inventory_hosts,
     cancel_run,
     mark_orphaned_runs,
     playbook_inventory_provider,
@@ -212,10 +219,14 @@ def _format_project_name_link(_view, _context, model, _name):
     """Render the project name as a link to the project detail page,
     where the user manages all four rule types for that project in one
     spot."""
-    href = url_for('ansibleproject.project_detail', project_id=str(model.pk))
+    href = escape(url_for('ansibleproject.project_detail', project_id=str(model.pk)))
+    # Themes color table links like text, so the button shows the way in
     return Markup(
-        f'<a href="{escape(href)}" style="font-weight:600;">'
-        f'{escape(model.name)}</a>'
+        f'<span style="white-space:nowrap;">'
+        f'<a href="{href}" style="font-weight:600;">{escape(model.name)}</a>'
+        f'<a href="{href}" class="btn btn-sm btn-primary" style="margin-left:8px;" '
+        f'title="Hosts, variables and rules of this inventory">'
+        f'<i class="fa fa-folder-open"></i> Open</a></span>'
     )
 
 
@@ -237,13 +248,27 @@ class AnsibleProjectView(DefaultModelView):
         'name': _format_project_name_link,
     }
 
-    form_columns = ('name', 'description', 'enabled', 'sort_field')
+    form_columns = ('name', 'description', 'enabled', 'sort_field',
+                    'condition_typ', 'conditions')
+    form_rules = modern_form(
+        section('1', 'main', 'Main Options',
+                'Name, description, activation and order.',
+                [form_rules.Field('name'), form_rules.Field('description'),
+                 form_rules.Field('enabled'), form_rules.Field('sort_field')]),
+        section('2', 'cond', 'Hosts',
+                'Which hosts are in this inventory. Match hostname or any host '
+                'attribute. Match without any condition: every host.',
+                [form_rules.Field('condition_typ'), form_rules.Field('conditions')]),
+    )
+    form_subdocuments = form_subdocuments_template
+    column_labels = {'condition_typ': 'Hosts'}
 
     # The provider name is the project name, so it has to survive being
     # used as a CLI argument, an env-var value, and a URL path segment.
     # Reject spaces and friends at form-validate time so the user sees a
     # red field instead of a 500 from the model's clean() defence layer.
     form_args = {
+        'condition_typ': {'default': 'anyway'},
         'name': {
             'validators': [
                 Regexp(
@@ -274,13 +299,17 @@ class AnsibleProjectView(DefaultModelView):
         # and list endpoint via _RULE_KINDS and drives how each rule's
         # outcomes are summarised for the overview.
         section_specs = [
-            ('Filter Rules', 'Whitelist, blacklist, and ignored hosts.',
+            ('Variables', 'Variables of the hosts, passed to playbooks.',
+             'fa-tags', 'customvars'),
+            ('Host Attributes',
+             'Which host attributes are passed to playbooks as variables. '
+             'Without a rule none are.',
              'fa-filter', 'filter'),
             ('Rewrite Attributes', 'Rename or reformat host attributes.',
              'fa-exchange', 'rewrite'),
-            ('Ansible Attributes', 'Custom variables passed to playbooks.',
-             'fa-tags', 'customvars'),
-            ('Playbook Fire Rules', 'Auto-dispatch playbooks for matching hosts.',
+            ('Automatic Runs',
+             'Start a playbook once per host for hosts matching the conditions, '
+             'from the cron job Ansible: Fire Playbook Rules.',
              'fa-bolt', 'playbook'),
         ]
 
@@ -309,6 +338,8 @@ class AnsibleProjectView(DefaultModelView):
             'admin/ansible_project_detail.html',
             project=project,
             sections=sections,
+            host_conditions=_summarize_conditions(project) if project.conditions else None,
+            provider_name='ansible' if project.name == DEFAULT_PROJECT_NAME else project.name,
             seed_templates=[
                 {'key': key, 'label': tpl['label']}
                 for key, tpl in SEED_TEMPLATES.items()
@@ -455,8 +486,11 @@ class AnsibleFilterRuleView(_ProjectAwareRuleView, FiltereModelView):  # pylint:
             form_rules.Field('conditions'),
         ],
         outcome_fields=[form_rules.Field('outcomes')],
-        outcome_title='Filter Actions',
-        outcome_desc='Which labels / attributes pass through for matching hosts.',
+        outcome_title='Host Attributes',
+        outcome_desc='Which host attributes are passed to playbooks as variables, '
+                     'for matching hosts. Without a rule none are. To leave hosts '
+                     'out of the inventory, use the Hosts conditions of the '
+                     'Inventory Project instead of Ignore Matching Hosts.',
     )
 
     def is_accessible(self):
@@ -512,8 +546,11 @@ class AnsiblePlaybookFireRuleView(_ProjectAwareRuleView, ListSourceViewMixin, Ru
         'host the playbooks run against, a row without it fires none. As '
         'for a host, each playbook fires once per rule and host.',
     )
-    list_source_outcome = ('Playbook Fires',
-                           'Which playbook(s) to run against matching hosts.')
+    list_source_outcome = ('Playbooks to run',
+                           'Which playbooks run against matching hosts, once per '
+                           'host, started by the cron job Ansible: Fire Playbook '
+                           'Rules. To run one again for a host, delete its row in '
+                           'the Run History.')
 
     column_exclude_list = [
         'conditions', 'outcomes', 'render_full_conditions',
@@ -536,8 +573,10 @@ class AnsiblePlaybookFireRuleView(_ProjectAwareRuleView, ListSourceViewMixin, Ru
             form_rules.Field('conditions'),
         ],
         outcome_fields=[form_rules.Field('outcomes')],
-        outcome_title='Playbook Fires',
-        outcome_desc='Which playbook(s) to run against matching hosts.',
+        outcome_title='Playbooks to run',
+        outcome_desc='Which playbooks run against matching hosts, once per host, '
+                     'started by the cron job Ansible: Fire Playbook Rules. To run '
+                     'one again for a host, delete its row in the Run History.',
     )
 
     form_subdocuments = dict(RuleModelView.form_subdocuments)
@@ -768,6 +807,25 @@ class AnsibleRunStatsView(DefaultModelView):
         return current_user.is_authenticated and current_user.has_right('ansible')
 
 
+def _login_from_form(provider):
+    """
+    The SSH login the run dialog sends, for this run only. Passwords are
+    not stripped, trailing spaces may belong to them. An empty sudo
+    password is the SSH password, as with ansible-playbook -k -K. Without
+    a pasted key, a cmk_sites provider brings the key of its settings.
+    Raises ValueError for a key ssh could not use.
+    """
+    ssh_password = request.form.get('ssh_password') or None
+    key = (request.form.get('ssh_private_key') or '').strip()
+    return {
+        'ssh_user': (request.form.get('ssh_user') or '').strip() or None,
+        'ssh_password': ssh_password,
+        'become_password': request.form.get('become_password') or ssh_password,
+        'ssh_private_key': check_ssh_private_key(key) if key
+                           else cmk_sites_ssh_key(provider),
+    }
+
+
 class AnsiblePlaybookRunView(BaseView):
     """
     Lists bundled playbooks with a Run button and dispatches into the
@@ -785,6 +843,7 @@ class AnsiblePlaybookRunView(BaseView):
                 'file': file_name,
                 'name': display_name,
                 'default_provider': playbook_inventory_provider(file_name),
+                'custom': file_name.startswith(CUSTOM_PREFIX),
             }
             for file_name, display_name in available_playbooks().items()
         ]
@@ -793,7 +852,37 @@ class AnsiblePlaybookRunView(BaseView):
             playbooks=playbook_entries,
             providers=list_inventory_providers(),
             ansible_dir=str(_ansible_dir()),
+            custom_dir=str(_custom_ansible_dir()),
         )
+
+    @expose('/hosts')
+    def hosts(self):
+        """
+        JSON: one page of the hosts a run with the given inventory and limit
+        reaches, with their variables, secrets masked. `q` searches the
+        hostnames, `offset` and `size` page, `refresh` asks the inventory
+        again instead of the list kept from the last minute.
+        """
+        provider = (request.args.get('provider') or '').strip()
+        limit = (request.args.get('limit') or '').strip() or None
+        search = (request.args.get('q') or '').strip().lower()
+        offset = max(request.args.get('offset', 0, type=int), 0)
+        size = min(max(request.args.get('size', 100, type=int), 1), 500)
+        if provider not in list_inventory_providers():
+            return jsonify({'error': f'Unknown or disabled inventory: {provider}'}), 400
+        try:
+            hosts = cached_inventory_hosts(provider, limit,
+                                           refresh=bool(request.args.get('refresh')))
+        except RuntimeError as exc:
+            return jsonify({'error': str(exc)}), 502
+        matched = [host for host in hosts if search in host[0].lower()] if search else hosts
+        return jsonify({
+            'count': len(hosts),
+            'matched': len(matched),
+            'offset': offset,
+            'hosts': [{'name': name, 'vars': variables}
+                      for name, variables in matched[offset:offset + size]],
+        })
 
     @expose('/run', methods=('POST',))
     def run(self):
@@ -802,10 +891,6 @@ class AnsiblePlaybookRunView(BaseView):
         target_host = (request.form.get('target_host') or '').strip() or None
         extra_vars = (request.form.get('extra_vars') or '').strip() or None
         provider = (request.form.get('provider') or '').strip() or None
-        ssh_user = (request.form.get('ssh_user') or '').strip() or None
-        # Password intentionally not stripped — trailing spaces could be
-        # meaningful; only an all-empty field is treated as "not set".
-        ssh_password = request.form.get('ssh_password') or None
         mode = (request.form.get('mode') or 'run').strip()
         check_mode = mode == 'check'
 
@@ -815,6 +900,11 @@ class AnsiblePlaybookRunView(BaseView):
         if provider and provider not in list_inventory_providers():
             flash(f'Unknown inventory provider: {provider!r}', 'error')
             return redirect(url_for('.index'))
+        try:
+            login = _login_from_form(provider)
+        except ValueError as exp:
+            flash(str(exp), 'error')
+            return redirect(url_for('.index'))
 
         stats = run_playbook(
             playbook,
@@ -822,11 +912,9 @@ class AnsiblePlaybookRunView(BaseView):
             extra_vars=extra_vars,
             check_mode=check_mode,
             provider=provider,
-            ssh_user=ssh_user,
-            ssh_password=ssh_password,
-            ssh_private_key=cmk_sites_ssh_key(provider),
             source='ui',
             triggered_by=current_user.email if current_user.is_authenticated else None,
+            **login,
         )
         flash(f'{"Preview" if check_mode else "Run"} started: {playbook}', 'success')
         return redirect(url_for('ansiblerunstats.details_view', id=str(stats.pk)))

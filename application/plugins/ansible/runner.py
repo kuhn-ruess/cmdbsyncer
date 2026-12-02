@@ -6,7 +6,9 @@ Used by the UI Run-button (subtask 1), the run_playbook rule outcome
 AnsibleRunStats row so users can see what ran, when, and inspect the
 captured log.
 """
+import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -30,6 +32,9 @@ MANIFEST_FILENAME = 'playbooks.yml'
 LOCAL_MANIFEST_FILENAME = 'playbooks.local.yml'
 INVENTORY_SPEC_FILENAME = 'syncer.inventory.yml'
 DEFAULT_PROVIDER = 'ansible'
+# Playbooks of the custom dir are named with this prefix, so they never
+# collide with a bundled playbook of the same file name
+CUSTOM_PREFIX = 'custom/'
 
 
 def _ansible_dir() -> Path:
@@ -56,6 +61,55 @@ def _ansible_dir() -> Path:
     if deploy_root.is_dir():
         return deploy_root
     return Path(app.root_path).parent / 'ansible'
+
+
+def _custom_ansible_dir() -> Path:
+    """
+    Directory for the playbooks of the deployment itself, kept apart from
+    the bundled ones so an update never touches them. Every playbook in it
+    shows up, no manifest needed; it may hold roles, templates and an
+    ansible.cfg.
+    Config override `ANSIBLE_CUSTOM_DIR` / `CMDBSYNCER_ANSIBLE_CUSTOM_DIR`,
+    default `ansible_custom/` next to the bundled ansible dir. A pip
+    install without the bundled playbooks gets it in the deployment dir,
+    next to the venv.
+    """
+    override = app.config.get('ANSIBLE_CUSTOM_DIR') \
+        or os.environ.get('CMDBSYNCER_ANSIBLE_CUSTOM_DIR')
+    if override:
+        return Path(override)
+    bundled = _ansible_dir()
+    if bundled.is_dir():
+        return bundled.parent / 'ansible_custom'
+    return Path(sys.prefix).parent / 'ansible_custom'
+
+
+EXAMPLE_PLAYBOOK_NAME = 'example_ping.yml'
+EXAMPLE_PLAYBOOK = """\
+# Example of an own playbook. Every playbook in this directory shows up on
+# the Run Playbook page under Own Playbooks, named by the name of its first
+# play, and in the Automatic Runs. Updates never touch this directory.
+# Roles go into roles/ next to the playbooks.
+- name: "Example: ping the hosts"
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: "Check the connection"
+      ansible.builtin.ping:
+"""
+
+
+def ensure_custom_dir() -> tuple[Path, bool]:
+    """
+    Create the custom dir with an example playbook unless the dir exists.
+    Returns the dir and whether it was created.
+    """
+    directory = _custom_ansible_dir()
+    if directory.is_dir():
+        return directory, False
+    directory.mkdir(parents=True)
+    (directory / EXAMPLE_PLAYBOOK_NAME).write_text(EXAMPLE_PLAYBOOK, encoding='utf-8')
+    return directory, True
 
 
 def _ansible_binary() -> str:
@@ -146,34 +200,93 @@ def _load_manifest(path: Path) -> list[dict]:
     return entries
 
 
-def _manifest_entries() -> "OrderedDict[str, dict]":
+class _PlaybookLoader(yaml.SafeLoader):  # pylint: disable=too-many-ancestors
+    """SafeLoader that reads Ansible tags like !vault as plain values."""
+
+
+_PlaybookLoader.add_multi_constructor(
+    '!', lambda loader, _suffix, node: loader.construct_scalar(node)
+    if isinstance(node, yaml.ScalarNode) else None)
+
+# Keys that make a list entry a play
+_PLAY_KEYS = ('hosts', 'import_playbook', 'ansible.builtin.import_playbook')
+
+
+def _playbook_title(path: Path) -> str | None:
     """
-    Merged manifest as `OrderedDict[filename, {'name', 'inventory'}]`.
-    Local manifest entries override bundled entries by filename. Entries
-    pointing at missing files are dropped.
+    The name of the first play when `path` is a playbook, else None. A
+    playbook is a list of plays; vars files and other YAML are not.
     """
-    base = _ansible_dir()
-    if not base.is_dir():
-        return OrderedDict()
+    try:
+        data = yaml.load(path.read_text(encoding='utf-8'), Loader=_PlaybookLoader)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        logger.warning("Skipping unreadable playbook %s: %s", path, exc)
+        return None
+    if not isinstance(data, list) or not data:
+        return None
+    if not all(isinstance(play, dict) and any(key in play for key in _PLAY_KEYS)
+               for play in data):
+        return None
+    name = data[0].get('name')
+    return str(name).strip() if name else path.name
+
+
+def _custom_playbooks() -> "OrderedDict[str, dict]":
+    """Every playbook directly in the custom dir, named `custom/<file>`."""
+    directory = _custom_ansible_dir()
     catalog: "OrderedDict[str, dict]" = OrderedDict()
-    for manifest in (MANIFEST_FILENAME, LOCAL_MANIFEST_FILENAME):
-        for entry in _load_manifest(base / manifest):
-            if not isinstance(entry, dict):
-                continue
-            file_name = (entry.get('file') or '').strip()
-            if not file_name:
-                continue
-            if not (base / file_name).is_file():
-                logger.warning(
-                    "Manifest entry references missing file: %s",
-                    base / file_name,
-                )
-                continue
-            catalog[file_name] = {
-                'name': (entry.get('name') or file_name).strip(),
-                'inventory': (entry.get('inventory') or DEFAULT_PROVIDER).strip(),
+    if not directory.is_dir():
+        return catalog
+    for path in sorted(directory.iterdir()):
+        if path.suffix not in ('.yml', '.yaml') or not path.is_file():
+            continue
+        title = _playbook_title(path)
+        if title:
+            catalog[CUSTOM_PREFIX + path.name] = {
+                'name': title, 'inventory': DEFAULT_PROVIDER, 'path': path,
             }
     return catalog
+
+
+def _manifest_entries() -> "OrderedDict[str, dict]":
+    """
+    The catalog as `OrderedDict[name, {'name', 'inventory', 'path'}]`: the
+    bundled manifest merged with `playbooks.local.yml`, whose entries
+    override bundled ones by filename, then the playbooks of the custom dir
+    as `custom/<file>`. Entries pointing at missing files are dropped.
+    """
+    base = _ansible_dir()
+    catalog: "OrderedDict[str, dict]" = OrderedDict()
+    if base.is_dir():
+        for manifest in (MANIFEST_FILENAME, LOCAL_MANIFEST_FILENAME):
+            for entry in _load_manifest(base / manifest):
+                if not isinstance(entry, dict):
+                    continue
+                file_name = (entry.get('file') or '').strip()
+                if not file_name:
+                    continue
+                path = base / file_name
+                if not path.is_file():
+                    logger.warning("Manifest entry references missing file: %s", path)
+                    continue
+                catalog[file_name] = {
+                    'name': (entry.get('name') or file_name).strip(),
+                    'inventory': (entry.get('inventory') or DEFAULT_PROVIDER).strip(),
+                    'path': path,
+                }
+    catalog.update(_custom_playbooks())
+    return catalog
+
+
+def playbook_path(playbook: str) -> Path:
+    """
+    The file of `playbook`, a name of the catalog. A name the catalog does
+    not know is taken as a file of the bundled ansible dir.
+    """
+    entry = _manifest_entries().get(playbook)
+    if entry is None:
+        return _ansible_dir() / playbook
+    return entry['path']
 
 
 def available_playbooks() -> "OrderedDict[str, str]":
@@ -181,7 +294,8 @@ def available_playbooks() -> "OrderedDict[str, str]":
     Return an ordered mapping of playbook filename → friendly display name,
     sourced from `playbooks.yml` (bundled) merged with `playbooks.local.yml`
     (user-managed, gitignored). Local entries override bundled entries by
-    `file`; new local entries append to the end.
+    `file`; new local entries append to the end. Every playbook of the
+    custom dir follows, named `custom/<file>`.
     """
     return OrderedDict((f, e['name']) for f, e in _manifest_entries().items())
 
@@ -217,11 +331,10 @@ def _build_command(inventory_path: str, run_params: dict,
     rather than on the argv so the password never shows up in `ps` output.
     `key_file` is the SSH private key for the login, as `--private-key`.
     """
-    base = _ansible_dir()
     cmd = [
         _ansible_binary(),
         '-i', inventory_path,
-        str(base / run_params['playbook']),
+        str(playbook_path(run_params['playbook'])),
     ]
     if run_params['check_mode']:
         cmd += ['--check', '--diff']
@@ -375,6 +488,99 @@ def _connection_hint(log: str) -> str:
     )
 
 
+# Variables whose value the host preview does not show
+SECRET_VAR_RE = re.compile(r'secret|passw|_pass$|_pass_|token|private_key', re.IGNORECASE)
+
+
+def _inventory_binary() -> str:
+    """`ansible-inventory` next to the `ansible-playbook` the runs use."""
+    playbook_bin = _ansible_binary()
+    if os.sep in playbook_bin:
+        return str(Path(playbook_bin).with_name('ansible-inventory'))
+    return 'ansible-inventory'
+
+
+def _group_hosts(data: dict, group: str = 'all') -> set:
+    """Every host of `group` and its child groups in `--list` output."""
+    entry = data.get(group) or {}
+    hosts = set(entry.get('hosts') or [])
+    for child in entry.get('children') or []:
+        hosts |= _group_hosts(data, child)
+    return hosts
+
+
+def _mask_secrets(variables: dict) -> dict:
+    """The variables with the values of secrets replaced."""
+    return {key: '********' if value and SECRET_VAR_RE.search(key) else value
+            for key, value in variables.items()}
+
+
+def inventory_hosts(provider: str, limit: str | None = None) -> list[tuple[str, dict]]:
+    """
+    The hosts a run with `provider` and `limit` reaches, sorted, as
+    (hostname, variables) with the values of secrets masked. Asks
+    `ansible-inventory` with the inventory spec and environment of a run,
+    so the preview shows what the run gets. Raises RuntimeError with its
+    output when it fails.
+    """
+    env = _base_env(provider)
+    run_tmp = tempfile.mkdtemp(prefix='cmdbsyncer-inventory-')
+    try:
+        env['ANSIBLE_LOCAL_TEMP'] = run_tmp
+        env['HOME'] = run_tmp
+        spec = _write_run_inventory_spec(
+            run_tmp, provider, env['CMDBSYNCER_INVENTORY_MODE'],
+            cmdbsyncer_bin=_cmdbsyncer_bin(),
+        )
+        cmd = [_inventory_binary(), '-i', spec, '--list']
+        if limit:
+            cmd += ['--limit', limit]
+        try:
+            proc = subprocess.run(cmd, cwd=run_tmp, env=env, capture_output=True,
+                                  text=True, timeout=300, check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise RuntimeError(f"ansible-inventory failed: {exc}") from exc
+        if proc.returncode != 0:
+            raise RuntimeError((proc.stderr or proc.stdout).strip()[-2000:])
+        try:
+            data = json.loads(proc.stdout)
+        except ValueError as exc:
+            raise RuntimeError(f"ansible-inventory gave no JSON: {exc}") from exc
+    finally:
+        shutil.rmtree(run_tmp, ignore_errors=True)
+    hostvars = (data.get('_meta') or {}).get('hostvars') or {}
+    return [(host, _mask_secrets(hostvars.get(host) or {}))
+            for host in sorted(_group_hosts(data))]
+
+
+# How long a host list is kept for searching and paging through it
+HOSTS_CACHE_SECONDS = 60
+_hosts_cache: dict = {}
+_hosts_cache_lock = threading.Lock()
+
+
+def cached_inventory_hosts(provider: str, limit: str | None = None,
+                           refresh: bool = False) -> list[tuple[str, dict]]:
+    """
+    `inventory_hosts`, kept for HOSTS_CACHE_SECONDS per provider and limit,
+    so searching and paging through thousands of hosts does not ask the
+    inventory again each time. `refresh` always asks it.
+    """
+    key = (provider, limit or '')
+    with _hosts_cache_lock:
+        hit = _hosts_cache.get(key)
+        if hit and not refresh and time.monotonic() - hit[0] < HOSTS_CACHE_SECONDS:
+            return hit[1]
+    hosts = inventory_hosts(provider, limit)
+    now = time.monotonic()
+    with _hosts_cache_lock:
+        for old in [k for k, (stamp, _) in _hosts_cache.items()
+                    if now - stamp >= HOSTS_CACHE_SECONDS]:
+            del _hosts_cache[old]
+        _hosts_cache[key] = (now, hosts)
+    return hosts
+
+
 def cancel_run(stats) -> bool:
     """
     Stop a still-running playbook by signalling its process group.
@@ -483,7 +689,7 @@ def _stream_output(proc, stats) -> str:
     return ''.join(captured)
 
 
-def _base_env(provider: str, cwd: Path) -> dict:
+def _base_env(provider: str) -> dict:
     """The environment of an ansible-playbook run, before its temp dir."""
     env = os.environ.copy()
     env['CMDBSYNCER_INVENTORY_PROVIDER'] = provider
@@ -498,8 +704,9 @@ def _base_env(provider: str, cwd: Path) -> dict:
     # its config from $CMDBSYNCER_CONFIG_DIR / cwd. Point it at the
     # deployment root (where local_config.py sits, next to ansible/) so
     # the sub-process finds the same config as the web app — mirrors the
-    # legacy ansible/inventory shim.
-    env.setdefault('CMDBSYNCER_CONFIG_DIR', str(cwd.parent))
+    # legacy ansible/inventory shim. Not derived from `cwd`: a playbook of
+    # the custom dir runs there, and that dir may live anywhere.
+    env.setdefault('CMDBSYNCER_CONFIG_DIR', str(_ansible_dir().parent))
     # Make Ansible find the cmdbsyncer_inventory plugin regardless of
     # where the spec file lives (the run temp dir), prepending it to any
     # path the operator already configured.
@@ -524,7 +731,7 @@ def _execute(stats_id, run_params: dict, cwd: Path, provider: str):
         stats = AnsibleRunStats.objects(pk=stats_id).first()
         if not stats:
             return
-        env = _base_env(provider, cwd)
+        env = _base_env(provider)
         # Ansible writes scratch files under ``$HOME/.ansible/tmp`` and
         # respects ``ANSIBLE_LOCAL_TEMP`` for the same path. Under mod_wsgi
         # / gunicorn the process inherits the web user's $HOME (e.g.
@@ -648,7 +855,9 @@ def run_playbook(playbook: str, *,  # pylint: disable=too-many-arguments
     unknown = set(login) - LOGIN_KEYS
     if unknown:
         raise TypeError(f"run_playbook: unknown login arguments {sorted(unknown)}")
-    base = _ansible_dir()
+    # The run works in the playbook's dir, so the ansible.cfg of the
+    # custom dir applies to its playbooks
+    base = playbook_path(playbook).parent
     if not provider:
         provider = playbook_inventory_provider(playbook)
     stats = AnsibleRunStats(

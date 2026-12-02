@@ -30,6 +30,9 @@ class AnsibleProject(db.Document):
     """
     name = db.StringField(required=True, unique=True)
     description = db.StringField()
+    # Which hosts are in the inventory of the project. Without conditions,
+    # as on projects from before, every host is.
+    condition_typ, conditions, render_full_conditions = condition_fields()
     enabled = db.BooleanField(default=True)
     sort_field = db.IntField(default=0)
 

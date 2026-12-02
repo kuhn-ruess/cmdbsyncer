@@ -4,46 +4,31 @@
 <style>
   .ansible-runner-grid {
     display: grid;
-    gap: 12px;
-    margin-top: 16px;
+    gap: 8px;
+    margin-top: 12px;
   }
   .ansible-runner-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     border: 1px solid var(--surface-border, #ddd);
     border-radius: 4px;
-    padding: 12px 16px;
+    padding: 10px 16px;
     background: var(--surface-subtle, #fafafa);
     color: var(--surface-text, inherit);
   }
-  .ansible-runner-card form {
-    display: grid;
-    grid-template-columns: 180px 140px repeat(4, 1fr) auto auto;
-    gap: 8px;
-    align-items: end;
-  }
-  .ansible-runner-card label {
-    font-size: 11px;
-    color: var(--surface-muted, #555);
-    margin: 0 0 2px 0;
-    display: block;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
+  .ansible-runner-card .playbook-info { flex: 1 1 auto; }
   .ansible-runner-card .playbook-name {
     font-size: 14px;
     font-weight: 600;
-    padding: 6px 0 0 0;
     color: var(--surface-text, inherit);
   }
   .ansible-runner-card .playbook-file {
     font-family: monospace;
     font-size: 11px;
     color: var(--surface-muted, #888);
-    padding-bottom: 4px;
   }
-  .ansible-runner-card input.form-control {
-    height: 32px;
-    font-size: 13px;
-  }
+  .ansible-runner-section { margin-top: 24px; }
   .ansible-empty {
     padding: 24px;
     text-align: center;
@@ -51,85 +36,195 @@
     border: 1px dashed var(--surface-border, #ccc);
     border-radius: 4px;
   }
+  #runModal h6 { margin-top: 4px; font-weight: 600; }
 </style>
 
 <h2>Ansible Playbook Runner</h2>
 <p class="text-muted">
-  Trigger one of the playbooks declared in
-  <code>{{ ansible_dir }}/playbooks.yml</code>
-  (and <code>playbooks.local.yml</code> for site-local additions).
+  Pick a playbook and start it. The dialog asks for the inventory, shows the
+  hosts the run reaches and takes the SSH login of the run. Own playbooks go
+  into <code>{{ custom_dir }}</code>, every playbook there shows up below.
   Each run is recorded in the
-  <a href="{{ url_for('ansiblerunstats.index_view') }}">Run History</a>
-  with full log output.
+  <a href="{{ url_for('ansiblerunstats.index_view') }}">Run History</a>.
 </p>
 
-{% if playbooks %}
+{% macro playbook_cards(entries) %}
 <div class="ansible-runner-grid">
-  {% for entry in playbooks %}
+  {% for entry in entries %}
   <div class="ansible-runner-card">
-    <form method="POST" action="{{ url_for('.run') }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="playbook" value="{{ entry.file }}">
-      <div>
-        <label>Playbook</label>
-        <div class="playbook-name">{{ entry.name }}</div>
-        <div class="playbook-file">{{ entry.file }}</div>
-      </div>
-      <div>
-        <label for="provider-{{ loop.index }}">Inventory Provider</label>
-        <select class="form-control" id="provider-{{ loop.index }}" name="provider">
-          {% for provider in providers %}
-          <option value="{{ provider }}"
-                  {% if provider == entry.default_provider %}selected{% endif %}>
-            {{ provider }}{% if provider == entry.default_provider %} (default){% endif %}
-          </option>
-          {% endfor %}
-        </select>
-      </div>
-      <div>
-        <label for="limit-{{ loop.index }}">Limit (host/group, optional)</label>
-        <input class="form-control" id="limit-{{ loop.index }}"
-               type="text" name="target_host"
-               placeholder="hostname or group">
-      </div>
-      <div>
-        <label for="extra-{{ loop.index }}">Extra Vars (optional)</label>
-        <input class="form-control" id="extra-{{ loop.index }}"
-               type="text" name="extra_vars"
-               placeholder="key=value key2=value2">
-      </div>
-      <div>
-        <label for="ssh-user-{{ loop.index }}">SSH User (optional)</label>
-        <input class="form-control" id="ssh-user-{{ loop.index }}"
-               type="text" name="ssh_user" autocomplete="off"
-               placeholder="login user">
-      </div>
-      <div>
-        <label for="ssh-pass-{{ loop.index }}">SSH Password (optional)</label>
-        <input class="form-control" id="ssh-pass-{{ loop.index }}"
-               type="password" name="ssh_password" autocomplete="new-password"
-               placeholder="needs sshpass">
-      </div>
-      <div>
-        <button type="submit" name="mode" value="check" class="btn btn-secondary"
-                title="ansible-playbook --check --diff (no changes applied)">
-          <i class="fa fa-eye"></i> Preview
-        </button>
-      </div>
-      <div>
-        <button type="submit" name="mode" value="run" class="btn btn-primary">
-          <i class="fa fa-play"></i> Run
-        </button>
-      </div>
-    </form>
+    <div class="playbook-info">
+      <div class="playbook-name">{{ entry.name }}</div>
+      <div class="playbook-file">{{ entry.file }}{% if not entry.custom %} &middot; inventory {{ entry.default_provider }}{% endif %}</div>
+    </div>
+    <button type="button" class="btn btn-secondary ansible-run-open" data-mode="check"
+            data-playbook="{{ entry.file }}" data-name="{{ entry.name }}"
+            data-provider="{{ entry.default_provider }}"
+            title="ansible-playbook --check --diff (no changes applied)">
+      <i class="fa fa-eye"></i> Preview
+    </button>
+    <button type="button" class="btn btn-primary ansible-run-open" data-mode="run"
+            data-playbook="{{ entry.file }}" data-name="{{ entry.name }}"
+            data-provider="{{ entry.default_provider }}">
+      <i class="fa fa-play"></i> Run
+    </button>
   </div>
   {% endfor %}
 </div>
-{% else %}
-<div class="ansible-empty">
-  No playbooks declared. Add entries to
-  <code>{{ ansible_dir }}/playbooks.yml</code>
-  or <code>playbooks.local.yml</code>.
-</div>
+{% endmacro %}
+
+{% set bundled = playbooks | rejectattr('custom') | list %}
+{% set custom = playbooks | selectattr('custom') | list %}
+{% if bundled %}
+{{ playbook_cards(bundled) }}
 {% endif %}
+<div class="ansible-runner-section">
+  <h4>Own Playbooks</h4>
+  {% if custom %}
+  {{ playbook_cards(custom) }}
+  {% else %}
+  <div class="ansible-empty">
+    No own playbooks yet. Put them into <code>{{ custom_dir }}</code>,
+    they show up here without further setup.
+  </div>
+  {% endif %}
+</div>
+
+<div class="modal fade" id="runModal" tabindex="-1" role="dialog"
+     aria-labelledby="runModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-lg" role="document">
+    <div class="modal-content">
+      <form method="POST" action="{{ url_for('.run') }}" autocomplete="off">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="playbook" id="runPlaybook">
+        <input type="hidden" name="mode" id="runMode">
+        <div class="modal-header">
+          <h5 class="modal-title" id="runModalLabel">
+            <span id="runModeLabel"></span>: <span id="runName"></span>
+          </h5>
+          <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+            <span aria-hidden="true">&times;</span>
+          </button>
+        </div>
+        <div class="modal-body">
+          <div class="row">
+            <div class="col-md-6">
+              <h6>Hosts</h6>
+              <div class="form-group">
+                <label for="runProvider">Inventory</label>
+                <select class="form-control" id="runProvider" name="provider">
+                  {% for provider in providers %}
+                  <option value="{{ provider }}">{{ provider }}</option>
+                  {% endfor %}
+                </select>
+                <small class="form-text text-muted">
+                  Which hosts are in an inventory is set in its
+                  <a href="{{ url_for('ansibleproject.index_view') }}">Inventory Project</a>.
+                </small>
+              </div>
+              <div class="form-group">
+                <label for="runLimit">Limit (optional)</label>
+                <input class="form-control" id="runLimit" type="text" name="target_host"
+                       placeholder="hostname, group or pattern, e.g. srv01,srv02">
+              </div>
+              <div class="form-group">
+                <label for="runExtra">Extra Vars (optional)</label>
+                <input class="form-control" id="runExtra" type="text" name="extra_vars"
+                       placeholder="key=value key2=value2">
+              </div>
+              <div id="runHosts"></div>
+            </div>
+            <div class="col-md-6">
+              <h6>SSH login of this run</h6>
+              <p class="text-muted small">Optional, used for this run only and never
+                stored. Empty fields leave the login to the inventory and the SSH
+                setup of the Syncer host.</p>
+              <div class="form-group">
+                <label for="runUser">SSH user</label>
+                <input type="text" class="form-control" id="runUser" name="ssh_user"
+                       autocomplete="off">
+              </div>
+              <div class="form-group">
+                <label for="runPass">SSH password</label>
+                <input type="password" class="form-control" id="runPass" name="ssh_password"
+                       autocomplete="new-password">
+                <small class="form-text text-muted">Needs sshpass on the Syncer host.</small>
+              </div>
+              <div class="form-group">
+                <label for="runBecome">sudo password</label>
+                <input type="password" class="form-control" id="runBecome"
+                       name="become_password" autocomplete="new-password">
+                <small class="form-text text-muted">Empty: the SSH password.</small>
+              </div>
+              <div class="form-group mb-0">
+                <label for="runKey">SSH private key</label>
+                <textarea class="form-control" id="runKey" rows="3" name="ssh_private_key"
+                          autocomplete="off"
+                          placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+                <small class="form-text text-muted">Without passphrase. Empty for a
+                  Checkmk sites inventory: the key stored in its Checkmk Settings.</small>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="runSubmit"></button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block tail %}
+{{ super() }}
+{% include 'admin/ansible_hosts_preview.html' %}
+<script>
+// Run and Preview open the dialog for one playbook. The host list follows
+// the chosen inventory and limit; the other fields are emptied each time.
+(function() {
+  var modal = document.getElementById('runModal');
+  if (!modal) return;
+  var provider = document.getElementById('runProvider');
+  var limit = document.getElementById('runLimit');
+  var hosts = new AnsibleHostList(document.getElementById('runHosts'), false);
+  var hostsUrl = {{ url_for('.hosts')|tojson }};
+  var timer = null;
+  var loadHosts = function() {
+    hosts.load(hostsUrl + '?provider=' + encodeURIComponent(provider.value) +
+               '&limit=' + encodeURIComponent(limit.value.trim()));
+  };
+  var storageKey = function(playbook) { return 'cmdbsyncer-ansible-inventory:' + playbook; };
+  provider.addEventListener('change', loadHosts);
+  modal.querySelector('form').addEventListener('submit', function() {
+    localStorage.setItem(storageKey(document.getElementById('runPlaybook').value),
+                         provider.value);
+  });
+  limit.addEventListener('input', function() {
+    clearTimeout(timer);
+    timer = setTimeout(loadHosts, 700);
+  });
+  document.querySelectorAll('.ansible-run-open').forEach(function(button) {
+    button.addEventListener('click', function() {
+      var check = button.dataset.mode === 'check';
+      modal.querySelectorAll('input[type=text], input[type=password], textarea')
+        .forEach(function(field) { field.value = ''; });
+      document.getElementById('runPlaybook').value = button.dataset.playbook;
+      document.getElementById('runMode').value = button.dataset.mode;
+      document.getElementById('runName').textContent = button.dataset.name;
+      document.getElementById('runModeLabel').textContent = check ? 'Preview' : 'Run';
+      document.getElementById('runSubmit').innerHTML = check
+        ? '<i class="fa fa-eye"></i> Start Preview' : '<i class="fa fa-play"></i> Start Run';
+      // The inventory chosen last time for this playbook, else its default
+      var remembered = localStorage.getItem(storageKey(button.dataset.playbook));
+      var known = Array.prototype.some.call(provider.options, function(option) {
+        return option.value === remembered;
+      });
+      provider.value = known ? remembered : button.dataset.provider;
+      loadHosts();
+      $('#runModal').modal('show');
+    });
+  });
+})();
+</script>
 {% endblock %}

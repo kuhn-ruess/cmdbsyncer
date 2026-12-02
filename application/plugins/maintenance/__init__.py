@@ -831,6 +831,15 @@ def _ensure_app_wsgi():
     print(" -> Created new app.wsgi")
 
 
+def _ensure_ansible_custom_dir():
+    """Create the directory for own Ansible playbooks with an example playbook."""
+    # pylint: disable=import-outside-toplevel
+    from application.plugins.ansible.runner import ensure_custom_dir
+    directory, created = ensure_custom_dir()
+    print(f"Check for Ansible custom playbook directory {directory}")
+    print(" -> Created" if created else " -> Existed")
+
+
 def _migrate_project_collection():
     """
     Move documents from the legacy ``checkmk_rule_project`` collection into
@@ -900,6 +909,7 @@ def self_configure():
     _ensure_local_config()
     _ensure_plugins_dir()
     _ensure_app_wsgi()
+    _ensure_ansible_custom_dir()
 
     print("Seed missing Default Values to the local_config.py")
     alphabet = string.ascii_letters + string.digits + string.punctuation

@@ -1,0 +1,145 @@
+{# The hosts of an inventory, page by page from ansibleplaybookrun.hosts.
+   Include once per page; new AnsibleHostList(container, withVars).load(url). #}
+<style>
+  .ansible-hosts-head { display: flex; align-items: center; gap: 8px;
+    margin-bottom: 6px; }
+  .ansible-hosts-count { font-weight: 600; color: var(--surface-text, inherit);
+    flex: 1 1 auto; }
+  .ansible-hosts-head input { max-width: 220px; }
+  .ansible-hosts-list { max-height: 320px; overflow-y: auto; margin: 0;
+    padding: 0; list-style: none; font-family: monospace; font-size: 12px;
+    border: 1px solid var(--surface-border, #ddd); border-radius: 4px; }
+  .ansible-hosts-list:empty { display: none; }
+  .ansible-hosts-list li { padding: 3px 8px;
+    border-bottom: 1px solid var(--surface-divider, #eee);
+    color: var(--surface-text, inherit); }
+  .ansible-hosts-list li:last-child { border-bottom: none; }
+  .ansible-hosts-list .name.toggle { cursor: pointer; }
+  .ansible-hosts-list .vars { color: var(--surface-muted, #888);
+    white-space: pre-wrap; word-break: break-all; padding-left: 14px; }
+  .ansible-hosts-more { margin-top: 6px; }
+  .ansible-hosts-error { white-space: pre-wrap; font-family: monospace;
+    font-size: 12px; margin-bottom: 0; }
+</style>
+<script>
+// A searchable host list loaded page by page. `load(url)` asks the inventory
+// again; searching and "Show more" page through the list the server keeps.
+function AnsibleHostList(container, withVars) {
+  var self = this;
+  this.withVars = withVars;
+  this.url = null;
+  this.token = null;
+  container.innerHTML = '';
+  var head = document.createElement('div');
+  head.className = 'ansible-hosts-head';
+  this.status = document.createElement('div');
+  this.status.className = 'ansible-hosts-count';
+  this.search = document.createElement('input');
+  this.search.type = 'search';
+  this.search.className = 'form-control form-control-sm';
+  this.search.placeholder = 'Search hostname';
+  this.search.style.display = 'none';
+  head.appendChild(this.status);
+  head.appendChild(this.search);
+  this.list = document.createElement('ul');
+  this.list.className = 'ansible-hosts-list';
+  this.more = document.createElement('button');
+  this.more.type = 'button';
+  this.more.className = 'btn btn-sm btn-outline-secondary ansible-hosts-more';
+  this.more.style.display = 'none';
+  container.appendChild(head);
+  container.appendChild(this.list);
+  container.appendChild(this.more);
+  var timer = null;
+  this.search.addEventListener('input', function() {
+    clearTimeout(timer);
+    timer = setTimeout(function() { self.page(0, false); }, 300);
+  });
+  // The search sits inside forms: Enter must not submit them
+  this.search.addEventListener('keydown', function(event) {
+    if (event.key === 'Enter') event.preventDefault();
+  });
+  this.more.addEventListener('click', function() {
+    self.page(self.list.children.length, false);
+  });
+}
+
+AnsibleHostList.prototype.load = function(url) {
+  this.url = url;
+  this.search.value = '';
+  this.page(0, true);
+};
+
+AnsibleHostList.prototype.page = function(offset, refresh) {
+  var self = this;
+  var token = String(Date.now() + Math.random());
+  this.token = token;
+  var query = this.search.value.trim();
+  var url = this.url + '&offset=' + offset + '&q=' + encodeURIComponent(query) +
+            (refresh ? '&refresh=1' : '');
+  if (offset === 0) {
+    this.list.innerHTML = '';
+    this.status.innerHTML = '<span class="text-muted"><i class="fa fa-spinner fa-spin"></i> Loading hosts…</span>';
+  }
+  this.more.disabled = true;
+  fetch(url, {credentials: 'same-origin'})
+    .then(function(response) { return response.json(); })
+    .then(function(data) {
+      if (self.token !== token) return;
+      self.more.disabled = false;
+      if (data.error) {
+        self.search.style.display = 'none';
+        self.more.style.display = 'none';
+        self.status.innerHTML = '';
+        var error = document.createElement('div');
+        error.className = 'alert alert-danger ansible-hosts-error';
+        error.textContent = data.error;
+        self.status.appendChild(error);
+        return;
+      }
+      var text = data.count === 1 ? '1 host' : data.count + ' hosts';
+      if (query) text += ', ' + data.matched + ' matching';
+      self.status.textContent = text;
+      self.search.style.display = data.count > 1 ? '' : 'none';
+      data.hosts.forEach(function(host) { self.list.appendChild(self.item(host)); });
+      var left = data.matched - self.list.children.length;
+      self.more.style.display = left > 0 ? '' : 'none';
+      self.more.textContent = 'Show more (' + left + ' left)';
+    })
+    .catch(function(error) {
+      if (self.token !== token) return;
+      self.more.disabled = false;
+      self.status.textContent = 'Could not load the hosts: ' + error;
+    });
+};
+
+AnsibleHostList.prototype.item = function(host) {
+  var item = document.createElement('li');
+  var name = document.createElement('div');
+  name.className = 'name';
+  name.textContent = host.name;
+  item.appendChild(name);
+  var names = Object.keys(host.vars).sort();
+  if (!this.withVars || !names.length) return item;
+  name.className = 'name toggle';
+  name.title = 'Show the variables';
+  name.insertAdjacentHTML('afterbegin', '<i class="fa fa-caret-right"></i> ');
+  name.addEventListener('click', function() {
+    var vars = item.querySelector('.vars');
+    if (vars) {
+      vars.remove();
+      name.firstChild.className = 'fa fa-caret-right';
+      return;
+    }
+    vars = document.createElement('div');
+    vars.className = 'vars';
+    vars.textContent = names.map(function(key) {
+      var value = host.vars[key];
+      return key + ' = ' + (typeof value === 'string' ? value : JSON.stringify(value));
+    }).join('\n');
+    item.appendChild(vars);
+    name.firstChild.className = 'fa fa-caret-down';
+  });
+  return item;
+};
+</script>
