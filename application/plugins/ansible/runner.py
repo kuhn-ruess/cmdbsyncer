@@ -25,7 +25,7 @@ from pathlib import Path
 import yaml
 
 from application import app, logger
-from .models import AnsibleRunStats
+from .models import AnsibleProject, AnsibleRunStats, ensure_default_project
 from .run_log import log_end, log_start
 
 MANIFEST_FILENAME = 'playbooks.yml'
@@ -841,6 +841,32 @@ LOGIN_KEYS = frozenset({'ssh_user', 'ssh_password', 'ssh_private_key',
                         'become_password'})
 
 
+def inventory_project(provider: str):
+    """The enabled Inventory Project `provider` names, None for other inventories"""
+    if provider == DEFAULT_PROVIDER:
+        return ensure_default_project()
+    return AnsibleProject.objects(name=provider, enabled__ne=False).first()
+
+
+def stored_login(provider: str) -> dict:
+    """
+    The SSH login stored on the Inventory Project `provider` names, as
+    keyword arguments of run_playbook. An empty sudo password is the SSH
+    password, as in the start dialog. Empty for other inventories.
+    """
+    project = inventory_project(provider)
+    if project is None:
+        return {}
+    ssh_password = project.get_secret('ssh_password')
+    stored = {
+        'ssh_user': project.ssh_user,
+        'ssh_password': ssh_password,
+        'become_password': project.get_secret('become_password') or ssh_password,
+        'ssh_private_key': project.get_secret('ssh_key'),
+    }
+    return {key: value for key, value in stored.items() if value}
+
+
 def run_playbook(playbook: str, *,  # pylint: disable=too-many-arguments
                  target_host: str | None = None,
                  extra_vars: str | None = None,
@@ -881,6 +907,8 @@ def run_playbook(playbook: str, *,  # pylint: disable=too-many-arguments
     base = playbook_path(playbook).parent
     if not provider:
         provider = playbook_inventory_provider(playbook)
+    # What the caller gives wins, the login stored on the project fills the rest
+    login = {**stored_login(provider), **{key: value for key, value in login.items() if value}}
     stats = AnsibleRunStats(
         playbook=playbook,
         target_host=target_host or None,

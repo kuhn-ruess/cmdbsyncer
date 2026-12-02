@@ -4,9 +4,10 @@ Ansible Rule
 # pylint: disable=too-few-public-methods
 import re
 
+from cryptography.fernet import Fernet
 from mongoengine.errors import ValidationError
 
-from application import db
+from application import app, db
 from application.helpers.retention import register_retention, retention_seconds
 from application.modules.inventory import is_reserved_provider_name
 from application.modules.rule.models import (
@@ -33,12 +34,31 @@ class AnsibleProject(db.Document):
     # Which hosts are in the inventory of the project. Without conditions,
     # as on projects from before, every host is.
     condition_typ, conditions, render_full_conditions = condition_fields()
+    # SSH login of runs against this inventory, for what the start dialog
+    # leaves empty and for its Automatic Runs. Secrets are Fernet encrypted.
+    ssh_user = db.StringField()
+    ssh_password_crypted = db.StringField()
+    become_password_crypted = db.StringField()
+    ssh_key_crypted = db.StringField()
     enabled = db.BooleanField(default=True)
     sort_field = db.IntField(default=0)
 
     meta = {
         'strict': False,
     }
+
+    def set_secret(self, name, value):
+        """Store the secret `name` (ssh_password, become_password, ssh_key)
+        encrypted; an empty value removes it"""
+        setattr(self, f'{name}_crypted', Fernet(app.config['CRYPTOGRAPHY_KEY']).encrypt(
+            value.encode()).decode('utf-8') if value else None)
+
+    def get_secret(self, name):
+        """The secret `name` in plain text, None without one"""
+        crypted = getattr(self, f'{name}_crypted')
+        if not crypted:
+            return None
+        return Fernet(app.config['CRYPTOGRAPHY_KEY']).decrypt(crypted.encode()).decode('utf-8')
 
     def clean(self):
         """Reject names that would collide with statically registered

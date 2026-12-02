@@ -10,7 +10,8 @@ from flask_admin.contrib.mongoengine.filters import FilterEqual, FilterLike
 from flask_admin.form import rules as form_rules
 from flask_login import current_user
 from markupsafe import Markup, escape
-from wtforms import SelectField
+from wtforms import BooleanField, PasswordField, SelectField, StringField, TextAreaField
+from wtforms.validators import ValidationError
 from wtforms.validators import Regexp
 
 from application.modules.inventory import list_inventory_providers
@@ -48,11 +49,13 @@ from . import cmk_sites_ssh_key
 from .seed import SEED_TEMPLATES, seed_project
 from .runner import (
     CUSTOM_PREFIX,
+    DEFAULT_PROVIDER,
     _ansible_dir,
     _custom_ansible_dir,
     available_playbooks,
     cached_inventory_hosts,
     cancel_run,
+    inventory_project,
     mark_orphaned_runs,
     playbook_inventory_provider,
     run_playbook,
@@ -249,7 +252,7 @@ class AnsibleProjectView(DefaultModelView):
     }
 
     form_columns = ('name', 'description', 'enabled', 'sort_field',
-                    'condition_typ', 'conditions')
+                    'condition_typ', 'conditions', 'ssh_user')
     form_rules = modern_form(
         section('1', 'main', 'Main Options',
                 'Name, description, activation and order.',
@@ -259,16 +262,71 @@ class AnsibleProjectView(DefaultModelView):
                 'Which hosts are in this inventory. Match hostname or any host '
                 'attribute. Match without any condition: every host.',
                 [form_rules.Field('condition_typ'), form_rules.Field('conditions')]),
+        section('3', 'aux', 'SSH Login',
+                'Used by runs against this inventory for every field the start '
+                'dialog leaves empty, and by its Automatic Runs. Passwords and '
+                'key are stored encrypted and never shown again: leave a field '
+                'empty to keep what is stored.',
+                [form_rules.Field('ssh_user'), form_rules.Field('ssh_password'),
+                 form_rules.Field('become_password'), form_rules.Field('ssh_key'),
+                 form_rules.Field('remove_login_secrets')]),
     )
     form_subdocuments = form_subdocuments_template
     column_labels = {'condition_typ': 'Hosts'}
+    form_widget_args = {
+        'ssh_key': {'rows': 4, 'placeholder': '-----BEGIN OPENSSH PRIVATE KEY-----'},
+    }
+
+    # (form field, secret on the model) of the stored login
+    _login_secrets = (('ssh_password', 'ssh_password'),
+                      ('become_password', 'become_password'),
+                      ('ssh_key', 'ssh_key'))
+
+    def scaffold_form(self):
+        form_class = super().scaffold_form()
+        form_class.ssh_password = PasswordField(
+            'SSH password', description='Needs sshpass on the Syncer host.')
+        form_class.become_password = PasswordField(
+            'sudo password', description='Empty: the SSH password.')
+        form_class.ssh_key = TextAreaField(
+            'SSH private key', description='Without passphrase.')
+        form_class.remove_login_secrets = BooleanField(
+            'Remove the stored passwords and key')
+        return form_class
+
+    def on_form_prefill(self, form, id):  # pylint: disable=redefined-builtin
+        """Tell which secrets are stored, without showing them"""
+        model = self.get_one(id)
+        for field, secret in self._login_secrets:
+            if model and getattr(model, f'{secret}_crypted'):
+                getattr(form, field).description = \
+                    'Stored. ' + (getattr(form, field).description or '')
+
+    def on_model_change(self, form, model, is_created):
+        """Encrypt new secrets; the inline edits of the list carry none"""
+        if hasattr(form, 'ssh_key'):
+            if form.remove_login_secrets.data:
+                for _, secret in self._login_secrets:
+                    model.set_secret(secret, None)
+            if form.ssh_key.data and form.ssh_key.data.strip():
+                try:
+                    model.set_secret('ssh_key', check_ssh_private_key(form.ssh_key.data))
+                except ValueError as exp:
+                    raise ValidationError(str(exp)) from exp
+            for field in ('ssh_password', 'become_password'):
+                # Not stripped: spaces may belong to a password
+                if getattr(form, field).data:
+                    model.set_secret(field, getattr(form, field).data)
+        return super().on_model_change(form, model, is_created)
 
     # The provider name is the project name, so it has to survive being
     # used as a CLI argument, an env-var value, and a URL path segment.
     # Reject spaces and friends at form-validate time so the user sees a
     # red field instead of a 500 from the model's clean() defence layer.
+    form_overrides = {'ssh_user': StringField}
     form_args = {
         'condition_typ': {'default': 'anyway'},
+        'ssh_user': {'label': 'SSH user'},
         'name': {
             'validators': [
                 Regexp(
@@ -826,6 +884,28 @@ def _login_from_form(provider):
     }
 
 
+def _save_login(provider):
+    """
+    Keep the login the run dialog sends on the Inventory Project of
+    `provider`, only the fields filled in. Returns the project name, None
+    when the inventory is no project. Raises ValueError for a bad key.
+    """
+    project = inventory_project(provider)
+    if project is None:
+        return None
+    ssh_user = (request.form.get('ssh_user') or '').strip()
+    if ssh_user:
+        project.ssh_user = ssh_user
+    for field in ('ssh_password', 'become_password'):
+        if request.form.get(field):
+            project.set_secret(field, request.form.get(field))
+    key = (request.form.get('ssh_private_key') or '').strip()
+    if key:
+        project.set_secret('ssh_key', check_ssh_private_key(key))
+    project.save()
+    return project.name
+
+
 class AnsiblePlaybookRunView(BaseView):
     """
     Lists bundled playbooks with a Run button and dispatches into the
@@ -851,6 +931,10 @@ class AnsiblePlaybookRunView(BaseView):
             'admin/ansible_playbook_run.html',
             playbooks=playbook_entries,
             providers=list_inventory_providers(),
+            # Inventories that are a project and can keep the login
+            project_providers=[
+                DEFAULT_PROVIDER if project.name == DEFAULT_PROJECT_NAME else project.name
+                for project in AnsibleProject.objects(enabled__ne=False).only('name')],
             ansible_dir=str(_ansible_dir()),
             custom_dir=str(_custom_ansible_dir()),
         )
@@ -902,9 +986,12 @@ class AnsiblePlaybookRunView(BaseView):
             return redirect(url_for('.index'))
         try:
             login = _login_from_form(provider)
+            saved = _save_login(provider) if request.form.get('save_login') else None
         except ValueError as exp:
             flash(str(exp), 'error')
             return redirect(url_for('.index'))
+        if saved:
+            flash(f'Login saved on the Inventory Project {saved}', 'success')
 
         stats = run_playbook(
             playbook,

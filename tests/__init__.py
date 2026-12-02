@@ -962,12 +962,12 @@ _try_load_real_module(
     "application.plugins.netbox.ips",
     os.path.join("plugins", "netbox", "ips.py"),
 )
-# The playbook fire engine and its runner; the models stay stubs, the
-# tests patch what they use.
+# The playbook fire engine and its runner; models stay stubs the tests patch
 _ansible_models = sys.modules.setdefault(
     "application.plugins.ansible.models",
     types.ModuleType("application.plugins.ansible.models"))
-for _name in ("AnsibleRunStats", "AnsiblePlaybookFireRule", "ensure_default_project"):
+for _name in ("AnsibleRunStats", "AnsiblePlaybookFireRule", "AnsibleProject",
+              "ensure_default_project"):
     if not hasattr(_ansible_models, _name):
         setattr(_ansible_models, _name, MagicMock(name=f"stub.{_name}"))
 _try_load_real_module(

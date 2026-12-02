@@ -136,8 +136,9 @@
             <div class="col-md-6">
               <h6>SSH login of this run</h6>
               <p class="text-muted small">Optional, used for this run only and never
-                stored. Empty fields leave the login to the inventory and the SSH
-                setup of the Syncer host.</p>
+                stored. Empty fields take the SSH login stored on the
+                <a href="{{ url_for('ansibleproject.index_view') }}">Inventory Project</a>,
+                else the inventory and the SSH setup of the Syncer host apply.</p>
               <div class="form-group">
                 <label for="runUser">SSH user</label>
                 <input type="text" class="form-control" id="runUser" name="ssh_user"
@@ -160,8 +161,18 @@
                 <textarea class="form-control" id="runKey" rows="3" name="ssh_private_key"
                           autocomplete="off"
                           placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
-                <small class="form-text text-muted">Without passphrase. Empty for a
-                  Checkmk sites inventory: the key stored in its Checkmk Settings.</small>
+                <small class="form-text text-muted">Without passphrase.<span
+                  id="runKeyStored" style="display:none;"> Empty: the key stored in
+                  the Checkmk Settings of this inventory.</span></small>
+              </div>
+              <div class="form-check mt-3" id="runSaveBox">
+                <input class="form-check-input" type="checkbox" name="save_login"
+                       value="1" id="runSave">
+                <label class="form-check-label" for="runSave">Save this login on the
+                  Inventory Project <span id="runSaveName"></span></label>
+                <small class="form-text text-muted">For the next runs and the Automatic
+                  Runs. Passwords and key are stored encrypted, empty fields keep what
+                  is stored.</small>
               </div>
             </div>
           </div>
@@ -189,8 +200,17 @@
   var limit = document.getElementById('runLimit');
   var hosts = new AnsibleHostList(document.getElementById('runHosts'), false);
   var hostsUrl = {{ url_for('.hosts')|tojson }};
+  var projectProviders = {{ project_providers|tojson }};
   var timer = null;
   var loadHosts = function() {
+    // Only a Checkmk sites inventory of a settings entry brings its own key
+    document.getElementById('runKeyStored').style.display =
+      provider.value.indexOf('cmk_sites:') === 0 ? '' : 'none';
+    // Only an Inventory Project can keep the login
+    var project = projectProviders.indexOf(provider.value) !== -1;
+    document.getElementById('runSaveBox').style.display = project ? '' : 'none';
+    document.getElementById('runSaveName').textContent = provider.value;
+    if (!project) document.getElementById('runSave').checked = false;
     hosts.load(hostsUrl + '?provider=' + encodeURIComponent(provider.value) +
                '&limit=' + encodeURIComponent(limit.value.trim()));
   };
@@ -209,6 +229,7 @@
       var check = button.dataset.mode === 'check';
       modal.querySelectorAll('input[type=text], input[type=password], textarea')
         .forEach(function(field) { field.value = ''; });
+      document.getElementById('runSave').checked = false;
       document.getElementById('runPlaybook').value = button.dataset.playbook;
       document.getElementById('runMode').value = button.dataset.mode;
       document.getElementById('runName').textContent = button.dataset.name;
