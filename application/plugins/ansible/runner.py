@@ -152,7 +152,19 @@ def _inventory_plugin_dir() -> str | None:
     return plugin_dir if os.path.isdir(plugin_dir) else None
 
 
-def _cmdbsyncer_bin() -> str:
+def _python_bin() -> str:
+    """
+    The Python of the running app. Under mod_wsgi `sys.executable` may be
+    the web server, so the interpreter of the venv (`sys.prefix`) comes first.
+    """
+    for name in ('python3', 'python'):
+        candidate = Path(sys.prefix) / 'bin' / name
+        if candidate.is_file():
+            return str(candidate)
+    return sys.executable or 'python3'
+
+
+def _cmdbsyncer_bin(run_tmp: str) -> str:
     """
     Resolve the `cmdbsyncer` CLI the inventory plugin shells in local mode.
 
@@ -180,7 +192,16 @@ def _cmdbsyncer_bin() -> str:
         return on_path
     wrapper = Path(app.root_path).parent / 'cmdbsyncer'
     if wrapper.is_file():
-        return str(wrapper)
+        # The wrapper starts with `#!/usr/bin/env python3`, the Python of the
+        # system, which lacks the app's packages (`No module named 'tablib'`).
+        # The plugin takes one executable, so a script of the run starts the
+        # wrapper with the Python of the app.
+        script = os.path.join(run_tmp, 'cmdbsyncer')
+        with open(script, 'w', encoding='utf-8') as file_handle:
+            file_handle.write(f"#!/bin/sh\nexec {shlex.quote(_python_bin())} "
+                              f"{shlex.quote(str(wrapper))} \"$@\"\n")
+        os.chmod(script, 0o700)
+        return script
     return 'cmdbsyncer'
 
 
@@ -530,7 +551,7 @@ def inventory_hosts(provider: str, limit: str | None = None) -> list[tuple[str, 
         env['HOME'] = run_tmp
         spec = _write_run_inventory_spec(
             run_tmp, provider, env['CMDBSYNCER_INVENTORY_MODE'],
-            cmdbsyncer_bin=_cmdbsyncer_bin(),
+            cmdbsyncer_bin=_cmdbsyncer_bin(run_tmp),
         )
         cmd = [_inventory_binary(), '-i', spec, '--list']
         if limit:
@@ -765,7 +786,7 @@ def _execute(stats_id, run_params: dict, cwd: Path, provider: str):
             _apply_ssh_env(env, run_tmp)
             inventory_path = _write_run_inventory_spec(
                 run_tmp, provider, env['CMDBSYNCER_INVENTORY_MODE'],
-                cmdbsyncer_bin=_cmdbsyncer_bin(),
+                cmdbsyncer_bin=_cmdbsyncer_bin(run_tmp),
             )
             cmd = _build_command(inventory_path, run_params,
                                  **_login_files(run_tmp, run_params))

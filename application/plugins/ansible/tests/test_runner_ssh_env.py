@@ -5,6 +5,7 @@ The playbook runner has to work under a web user without a writable home.
 import os
 import shutil
 import sys
+import subprocess
 import tempfile
 import unittest
 from types import ModuleType
@@ -185,3 +186,35 @@ class BecomePasswordTest(unittest.TestCase):
     def test_unknown_login_argument_is_refused(self):
         with self.assertRaisesRegex(TypeError, 'ssh_pasword'):
             self.runner.run_playbook('site.yml', ssh_pasword='typo')
+
+
+class SourceCheckoutCliTest(unittest.TestCase):
+    """
+    A source checkout has only the repo wrapper, whose `env python3` is
+    the system Python without the app's packages. The inventory plugin has
+    to start it with the Python of the app.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.runner = _load_runner()
+
+    def test_wrapper_runs_with_the_python_of_the_app(self):
+        checkout = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, checkout)
+        run_tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, run_tmp)
+        os.mkdir(os.path.join(checkout, 'application'))
+        wrapper = os.path.join(checkout, 'cmdbsyncer')
+        with open(wrapper, 'w', encoding='utf-8') as handle:
+            handle.write('#!/usr/bin/env python3\nimport sys\nprint(sys.prefix, sys.argv[1:])\n')
+        app = MagicMock(config={}, root_path=os.path.join(checkout, 'application'))
+        with patch.object(self.runner, 'app', app), \
+                patch.object(self.runner.shutil, 'which', return_value=None), \
+                patch.dict(os.environ, {}, clear=False) as env:
+            env.pop('CMDBSYNCER_BIN', None)
+            command = self.runner._cmdbsyncer_bin(run_tmp)
+        result = subprocess.run([command, 'ansible', 'inventory'], capture_output=True,
+                                text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), f"{sys.prefix} ['ansible', 'inventory']")
