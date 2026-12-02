@@ -4,7 +4,7 @@
   .ansible-hosts-head { display: flex; align-items: center; gap: 8px;
     margin-bottom: 6px; }
   .ansible-hosts-count { font-weight: 600; color: var(--surface-text, inherit);
-    flex: 1 1 auto; }
+    flex: 1 1 auto; min-width: 0; }
   .ansible-hosts-head input { max-width: 220px; }
   .ansible-hosts-list { max-height: 320px; overflow-y: auto; margin: 0;
     padding: 0; list-style: none; font-family: monospace; font-size: 12px;
@@ -18,7 +18,7 @@
   .ansible-hosts-list .vars { color: var(--surface-muted, #888);
     white-space: pre-wrap; word-break: break-all; padding-left: 14px; }
   .ansible-hosts-more { margin-top: 6px; }
-  .ansible-hosts-error { white-space: pre-wrap; font-family: monospace;
+  .ansible-hosts-error { white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace;
     font-size: 12px; margin-bottom: 0; }
 </style>
 <script>

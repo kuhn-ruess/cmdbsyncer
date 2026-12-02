@@ -218,3 +218,36 @@ class SourceCheckoutCliTest(unittest.TestCase):
                                 text=True, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), f"{sys.prefix} ['ansible', 'inventory']")
+
+
+@unittest.skipUnless(shutil.which('ssh'), 'needs the ssh client')
+class JumpHostTest(unittest.TestCase):
+    """The hosts of a run are reached through the jump host, with the key
+    and known_hosts of the run, as ssh itself reads the options"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.runner = _load_runner()
+
+    def test_proxy_command_carries_the_run_login(self):
+        env = {'ANSIBLE_SSH_COMMON_ARGS': '-o ConnectTimeout=7'}
+        self.runner._apply_jump_host(env, '/tmp/run-3', 'admin@jump01:2222',
+                                     '/tmp/run-3/ssh_private_key')
+        # Ansible splits the args like the shell, ssh -G prints its config
+        args = self.runner.shlex.split(env['ANSIBLE_SSH_COMMON_ARGS'])
+        config = subprocess.run(['ssh', '-G', *args, 'srv01'], capture_output=True,
+                                text=True, check=True).stdout
+        proxy = next(line for line in config.splitlines()
+                     if line.startswith('proxycommand '))
+        self.assertEqual(self.runner.shlex.split(proxy)[1:], [
+            'ssh', '-W', '%h:%p', '-o', 'UserKnownHostsFile=/tmp/run-3/known_hosts',
+            '-o', 'StrictHostKeyChecking=no', '-o', 'BatchMode=yes', '-p', '2222',
+            '-l', 'admin', '-i', '/tmp/run-3/ssh_private_key', 'jump01'])
+        self.assertIn('connecttimeout 7', config)
+
+    def test_option_as_jump_host_is_refused(self):
+        env = {}
+        with self.assertRaises(ValueError):
+            self.runner._apply_jump_host(env, '/tmp/run-4', '-oProxyCommand=touch /tmp/x',
+                                         None)
+        self.assertEqual(env, {})

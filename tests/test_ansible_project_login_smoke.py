@@ -27,7 +27,7 @@ key = ed25519.Ed25519PrivateKey.generate().private_bytes(
 # ansible-playbook stand-in: prints the login files it is given
 fake = os.path.join(tempfile.mkdtemp(), 'ansible-playbook')
 with open(fake, 'w', encoding='utf-8') as handle:
-    handle.write('#!/bin/sh\\nwhile [ $# -gt 0 ]; do\\n'
+    handle.write('#!/bin/sh\\necho "$ANSIBLE_SSH_COMMON_ARGS"\\nwhile [ $# -gt 0 ]; do\\n'
                  '  case "$1" in -e) case "$2" in @*) cat "${2#@}";; esac;;\\n'
                  '  --private-key) cat "$2";; esac; shift\\ndone\\n')
 os.chmod(fake, stat.S_IRWXU)
@@ -73,6 +73,15 @@ save(edit_url, ssh_user='deploy', become_password='sudo-pw')
 project.reload()
 eq((project.get_secret('ssh_password'), project.get_secret('become_password'),
     project.get_secret('ssh_key')), ('ssh-pw-1', 'sudo-pw', key), 'after an edit')
+save(edit_url, ssh_user='deploy', jump_host='-oProxyCommand=touch /tmp/x')
+project.reload()
+eq(project.jump_host, None, 'option as jump host')
+save(edit_url, ssh_user='deploy', jump_host=' admin@jump01:2222 ')
+project.reload()
+eq(project.jump_host, 'admin@jump01:2222', 'jump host')
+log = run_log()
+if '-p 2222 -l admin -i ' not in log or 'jump01' not in log:
+    fail('stored jump host not used by the run: ' + repr(log))
 save(edit_url, ssh_user='deploy', remove_login_secrets='y')
 project.reload()
 eq((project.ssh_password_crypted, project.become_password_crypted,

@@ -55,6 +55,7 @@ from .runner import (
     available_playbooks,
     cached_inventory_hosts,
     cancel_run,
+    check_jump_host,
     inventory_project,
     mark_orphaned_runs,
     playbook_inventory_provider,
@@ -252,7 +253,7 @@ class AnsibleProjectView(DefaultModelView):
     }
 
     form_columns = ('name', 'description', 'enabled', 'sort_field',
-                    'condition_typ', 'conditions', 'ssh_user')
+                    'condition_typ', 'conditions', 'ssh_user', 'jump_host')
     form_rules = modern_form(
         section('1', 'main', 'Main Options',
                 'Name, description, activation and order.',
@@ -269,7 +270,7 @@ class AnsibleProjectView(DefaultModelView):
                 'empty to keep what is stored.',
                 [form_rules.Field('ssh_user'), form_rules.Field('ssh_password'),
                  form_rules.Field('become_password'), form_rules.Field('ssh_key'),
-                 form_rules.Field('remove_login_secrets')]),
+                 form_rules.Field('jump_host'), form_rules.Field('remove_login_secrets')]),
     )
     form_subdocuments = form_subdocuments_template
     column_labels = {'condition_typ': 'Hosts'}
@@ -313,6 +314,10 @@ class AnsibleProjectView(DefaultModelView):
                     model.set_secret('ssh_key', check_ssh_private_key(form.ssh_key.data))
                 except ValueError as exp:
                     raise ValidationError(str(exp)) from exp
+            try:
+                model.jump_host = check_jump_host(form.jump_host.data)
+            except ValueError as exp:
+                raise ValidationError(str(exp)) from exp
             for field in ('ssh_password', 'become_password'):
                 # Not stripped: spaces may belong to a password
                 if getattr(form, field).data:
@@ -323,10 +328,17 @@ class AnsibleProjectView(DefaultModelView):
     # used as a CLI argument, an env-var value, and a URL path segment.
     # Reject spaces and friends at form-validate time so the user sees a
     # red field instead of a 500 from the model's clean() defence layer.
-    form_overrides = {'ssh_user': StringField}
+    form_overrides = {'ssh_user': StringField, 'jump_host': StringField}
     form_args = {
         'condition_typ': {'default': 'anyway'},
         'ssh_user': {'label': 'SSH user'},
+        'jump_host': {
+            'label': 'Jump host',
+            'description': 'Optional, user@host or user@host:port. The hosts are '
+                           'reached through it. Login there with the SSH private '
+                           'key above or the keys of the Syncer host, not with a password.',
+            'filters': [lambda value: value.strip() if value else value],
+        },
         'name': {
             'validators': [
                 Regexp(
@@ -871,7 +883,7 @@ def _login_from_form(provider):
     not stripped, trailing spaces may belong to them. An empty sudo
     password is the SSH password, as with ansible-playbook -k -K. Without
     a pasted key, a cmk_sites provider brings the key of its settings.
-    Raises ValueError for a key ssh could not use.
+    Raises ValueError for a key ssh could not use or a bad jump host.
     """
     ssh_password = request.form.get('ssh_password') or None
     key = (request.form.get('ssh_private_key') or '').strip()
@@ -881,6 +893,7 @@ def _login_from_form(provider):
         'become_password': request.form.get('become_password') or ssh_password,
         'ssh_private_key': check_ssh_private_key(key) if key
                            else cmk_sites_ssh_key(provider),
+        'jump_host': check_jump_host(request.form.get('jump_host')),
     }
 
 
@@ -888,7 +901,8 @@ def _save_login(provider):
     """
     Keep the login the run dialog sends on the Inventory Project of
     `provider`, only the fields filled in. Returns the project name, None
-    when the inventory is no project. Raises ValueError for a bad key.
+    when the inventory is no project. Raises ValueError for a bad key or
+    jump host.
     """
     project = inventory_project(provider)
     if project is None:
@@ -896,6 +910,9 @@ def _save_login(provider):
     ssh_user = (request.form.get('ssh_user') or '').strip()
     if ssh_user:
         project.ssh_user = ssh_user
+    jump_host = check_jump_host(request.form.get('jump_host'))
+    if jump_host:
+        project.jump_host = jump_host
     for field in ('ssh_password', 'become_password'):
         if request.form.get(field):
             project.set_secret(field, request.form.get(field))

@@ -480,6 +480,55 @@ def _apply_ssh_env(env: dict, run_tmp: str) -> None:
     env['ANSIBLE_SSH_EXTRA_ARGS'] = f'{configured} {ours}'.strip()
 
 
+# user@host:port of a jump host. Neither part may start with '-', ssh
+# would take it as an option.
+JUMP_HOST_RE = re.compile(
+    r'^(?:(?P<user>[A-Za-z0-9_][A-Za-z0-9_.-]*)@)?'
+    r'(?P<host>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::(?P<port>\d{1,5}))?$')
+
+
+def check_jump_host(value: str | None) -> str | None:
+    """The jump host `value` stripped, None when empty. Raises ValueError
+    for anything but user@host:port (user and port optional)."""
+    value = (value or '').strip()
+    if not value:
+        return None
+    if not JUMP_HOST_RE.match(value):
+        raise ValueError(f'Jump host must look like user@host or user@host:port, '
+                         f'not {value!r}')
+    return value
+
+
+def _apply_jump_host(env: dict, run_tmp: str, jump_host: str,
+                     key_file: str | None) -> None:
+    """
+    Reach the hosts of the run through `jump_host` (user@host:port).
+
+    ProxyJump would start the ssh to the jump host without the options of
+    the run: no key, and the known_hosts of the web user's home, which is
+    not writable. A ProxyCommand gives that ssh the run's key and
+    known_hosts. BatchMode keeps it from asking for a password: sshpass
+    answers one prompt only, the one of the target host. The options go
+    into the common args, which also apply to sftp and scp.
+    """
+    match = JUMP_HOST_RE.match(check_jump_host(jump_host) or '')
+    if not match:
+        raise ValueError(f'Invalid jump host {jump_host!r}')
+    proxy = ['ssh', '-W', '%h:%p',
+             '-o', f'UserKnownHostsFile={os.path.join(run_tmp, "known_hosts")}',
+             '-o', 'StrictHostKeyChecking=no', '-o', 'BatchMode=yes']
+    if match['port']:
+        proxy += ['-p', match['port']]
+    if match['user']:
+        proxy += ['-l', match['user']]
+    if key_file:
+        proxy += ['-i', key_file]
+    proxy.append(match['host'])
+    ours = shlex.join(['-o', f'ProxyCommand={shlex.join(proxy)}'])
+    configured = (env.get('ANSIBLE_SSH_COMMON_ARGS') or '').strip()
+    env['ANSIBLE_SSH_COMMON_ARGS'] = f'{configured} {ours}'.strip()
+
+
 def _connection_hint(log: str) -> str:
     """
     Explain an "Invalid/incorrect password" that is not one.
@@ -788,8 +837,10 @@ def _execute(stats_id, run_params: dict, cwd: Path, provider: str):
                 run_tmp, provider, env['CMDBSYNCER_INVENTORY_MODE'],
                 cmdbsyncer_bin=_cmdbsyncer_bin(run_tmp),
             )
-            cmd = _build_command(inventory_path, run_params,
-                                 **_login_files(run_tmp, run_params))
+            files = _login_files(run_tmp, run_params)
+            if run_params.get('jump_host'):
+                _apply_jump_host(env, run_tmp, run_params['jump_host'], files['key_file'])
+            cmd = _build_command(inventory_path, run_params, **files)
             log_start(stats, provider)
             proc = subprocess.Popen(  # pylint: disable=consider-using-with
                 cmd,
@@ -838,7 +889,7 @@ def _execute(stats_id, run_params: dict, cwd: Path, provider: str):
 
 # The SSH login a run can get, see run_playbook
 LOGIN_KEYS = frozenset({'ssh_user', 'ssh_password', 'ssh_private_key',
-                        'become_password'})
+                        'become_password', 'jump_host'})
 
 
 def inventory_project(provider: str):
@@ -863,6 +914,7 @@ def stored_login(provider: str) -> dict:
         'ssh_password': ssh_password,
         'become_password': project.get_secret('become_password') or ssh_password,
         'ssh_private_key': project.get_secret('ssh_key'),
+        'jump_host': project.jump_host,
     }
     return {key: value for key, value in stored.items() if value}
 
@@ -891,6 +943,7 @@ def run_playbook(playbook: str, *,  # pylint: disable=too-many-arguments
     needs `sshpass` on the host. `ssh_private_key` is the key itself (not a
     path), written to a mode-0600 file for the run only. `become_password`
     is the sudo password, kept in the same file as the SSH password.
+    `jump_host` (user@host:port) is the host the connections go through.
     `wait=True` returns only when the run has ended, for callers like a
     cron job whose process would end the daemon thread with it.
 

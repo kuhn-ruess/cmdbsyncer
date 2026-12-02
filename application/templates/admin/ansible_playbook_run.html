@@ -165,6 +165,13 @@
                   id="runKeyStored" style="display:none;"> Empty: the key stored in
                   the Checkmk Settings of this inventory.</span></small>
               </div>
+              <div class="form-group mb-0 mt-3">
+                <label for="runJump">Jump host</label>
+                <input type="text" class="form-control" id="runJump" name="jump_host"
+                       autocomplete="off" placeholder="user@jumphost or user@jumphost:2222">
+                <small class="form-text text-muted">The hosts are reached through it.
+                  Login there with the key, not with a password.</small>
+              </div>
               <div class="form-check mt-3" id="runSaveBox">
                 <input class="form-check-input" type="checkbox" name="save_login"
                        value="1" id="runSave">

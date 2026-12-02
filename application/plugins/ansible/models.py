@@ -40,6 +40,7 @@ class AnsibleProject(db.Document):
     ssh_password_crypted = db.StringField()
     become_password_crypted = db.StringField()
     ssh_key_crypted = db.StringField()
+    jump_host = db.StringField()
     enabled = db.BooleanField(default=True)
     sort_field = db.IntField(default=0)
 
