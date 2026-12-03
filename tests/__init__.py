@@ -612,8 +612,8 @@ _load_real_module(
     os.path.join("helpers", "label_hash.py"),
 )
 
-# Pure standard-library helpers behind `cron install` and `sys setup_shell`
-for _helper in ('crontab', 'shell_setup'):
+# Pure standard-library helpers: cron install, sys setup_shell, pasted hostnames
+for _helper in ('crontab', 'shell_setup', 'pasted_hostnames'):
     _load_real_module(f"application.helpers.{_helper}",
                       os.path.join("helpers", f"{_helper}.py"))
 

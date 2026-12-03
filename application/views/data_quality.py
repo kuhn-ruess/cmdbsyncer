@@ -21,6 +21,7 @@ from flask_login import current_user
 
 from application import app
 from application.docu_links import docu_links
+from application.helpers.pasted_hostnames import split_pasted_hostnames
 from application.models.account import Account
 from application.models.host import Host
 
@@ -463,8 +464,7 @@ class DataQualityView(BaseView):
             form['mode'] = 'assign'
         result = None
         if request.method == 'POST':
-            names = list(dict.fromkeys(
-                name for name in re.split(r'[\s,;]+', form['hostnames']) if name))
+            names = split_pasted_hostnames(form['hostnames'])
             template = next((tpl for tpl in templates
                              if str(tpl.id) == form['template_id']), None)
             if not names or not template:

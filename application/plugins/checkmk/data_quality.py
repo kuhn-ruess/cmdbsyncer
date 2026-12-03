@@ -16,9 +16,10 @@ only pulled in by ``run_data_quality_check`` at call time.
 import csv
 import io
 import json
-import re
 import threading
 from datetime import datetime
+
+from application.helpers.pasted_hostnames import split_pasted_hostnames
 
 # Livestatus state code -> human label. Host and service states share the
 # 0/1/2/3 encoding but mean different things, so keep two maps.
@@ -29,27 +30,12 @@ SERVICE_STATE_LABELS = {0: 'OK', 1: 'WARN', 2: 'CRIT', 3: 'UNKNOWN'}
 # row. Matched case-insensitively against the trimmed header cells.
 _HOSTNAME_HEADERS = ('hostname', 'host_name', 'host', 'name')
 
-# Split pasted text on any run of newline / comma / semicolon / whitespace.
-_TEXT_SPLIT = re.compile(r'[\s,;]+')
-
-
 def parse_hostnames_from_text(text):
     """
-    Extract a de-duplicated, order-preserving list of hostnames from free text
-    pasted into a textarea. Splits on newlines, commas, semicolons and
-    whitespace so both "one per line" and "a, b, c" pastes work.
+    The hostnames of free text pasted into a textarea, see
+    split_pasted_hostnames.
     """
-    if not text:
-        return []
-    hostnames = []
-    seen = set()
-    for token in _TEXT_SPLIT.split(text):
-        name = token.strip()
-        if not name or name in seen:
-            continue
-        seen.add(name)
-        hostnames.append(name)
-    return hostnames
+    return split_pasted_hostnames(text)
 
 
 def _short_name(hostname):

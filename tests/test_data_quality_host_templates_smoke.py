@@ -35,7 +35,9 @@ client.post('/login', data={'login_email': 'smoke@example.com',
 if 'Templates by host list' not in check('/admin/data_quality/', 200).get_data(as_text=True):
     fail('link on the dashboard missing')
 url = '/admin/data_quality/host_templates'
-pasted = 'srv01, srv02\\nsrv03 srv04 srv99'
+# Copied from a chat: a zero-width space, a no-break space and a word
+# joiner stick to the names
+pasted = 'srv01\\u200b , srv02\\xa0\\nsrv03\\u2060 srv04 srv99'
 
 # Remove: the preview lists the hosts and changes nothing.
 form = {'hostnames': pasted, 'template_id': str(tpl_b.id), 'mode': 'remove'}
