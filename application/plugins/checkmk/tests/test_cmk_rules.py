@@ -2602,6 +2602,13 @@ class TestResolveLoopList(unittest.TestCase):
         self.assertEqual(entries, [])
         self.assertIsNone(error)
 
+    def test_several_attribute_names_are_merged(self):
+        entries, error = resolve_loop_list(
+            'services, extra, missing',
+            {'services': 'web, db', 'extra': ['db', 'mail']})
+        self.assertEqual(entries, ['web', 'db', 'mail'])
+        self.assertIsNone(error)
+
     def test_jinja_renders_comma_list(self):
         entries, error = resolve_loop_list(
             '{{ services }},{{ HOSTNAME }}',

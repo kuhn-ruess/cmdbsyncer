@@ -1251,9 +1251,14 @@ class CheckmkMngmtRuleView(ListSourceViewMixin, RuleModelView):  # pylint: disab
                                 'label': 'Loop over List (Attribute or Jinja)',
                                 'description': (
                                     'Optional. Creates one rule per list entry.'
-                                    ' Either the plain name of a Host Attribute'
-                                    ' holding the list, or — as soon as it contains'
-                                    ' Jinja — any expression rendering to a list or'
+                                    ' Either the name of a Host Attribute'
+                                    ' holding the list (a list or a comma'
+                                    ' separated string), or several names'
+                                    ' separated by commas, e.g.'
+                                    ' services, extra_services: their entries'
+                                    ' are merged, a missing attribute adds'
+                                    ' nothing. Or, as soon as it contains'
+                                    ' Jinja, any expression rendering to a list or'
                                     ' a comma separated string, with all host'
                                     ' attributes and filters available, e.g.'
                                     ' {{ get_list(services)|reject("equalto",'
@@ -1324,7 +1329,7 @@ class CheckmkMngmtRuleView(ListSourceViewMixin, RuleModelView):  # pylint: disab
                         'form_widget_args': {
                             'list_to_loop': {
                                 'placeholder': (
-                                    'some_list_attribute or'
+                                    'list_attribute, other_list_attribute or'
                                     ' {{ get_list(services)|join(",") }}'
                                     ' — one rule per entry, empty = single rule'
                                 )

@@ -80,14 +80,15 @@ def resolve_loop_list(list_to_loop, attributes):
     """
     Resolve the "Loop over" field of an outcome into its entries.
 
-    A single brace decides how the value is read. Without one it is a
-    plain host attribute name — the only spelling this field ever
-    accepted — and is looked up in the host's attributes unchanged.
-    With one it is a Jinja template rendered against those attributes,
-    like the list field of the notification export, so the entries can
-    be built, filtered or combined instead of having to exist as an
-    attribute of their own. Both spellings end in ``get_list``, which
-    also splits a plain comma separated string.
+    A single brace decides how the value is read. Without one it names
+    host attributes, several of them separated by commas, whose lists
+    are merged in that order with duplicates dropped. An attribute a
+    host does not carry adds nothing. With a brace it is a Jinja
+    template rendered against those attributes, like the list field of
+    the notification export, so the entries can be built, filtered or
+    combined instead of having to exist as an attribute of their own.
+    Both spellings end in ``get_list``, which also splits a plain comma
+    separated string.
 
     Returns ``(entries, error)``; ``error`` carries the message when the
     Jinja could not be rendered.
@@ -99,11 +100,15 @@ def resolve_loop_list(list_to_loop, attributes):
             rendered = render_jinja(list_to_loop, _ctx=attributes)
         except Exception as exp:  # pylint: disable=broad-except
             return [], f"{type(exp).__name__}: {exp}"
-    else:
-        # .get, not [] — an attribute not every host carries must not
+        return [x for x in get_list(rendered) if x], None
+    entries = []
+    for name in list_to_loop.split(','):
+        # .get, not []: an attribute not every host carries must not
         # abort the whole export with a KeyError.
-        rendered = attributes.get(list_to_loop, '')
-    return [x for x in get_list(rendered) if x], None
+        for entry in get_list(attributes.get(name.strip(), '')):
+            if entry and entry not in entries:
+                entries.append(entry)
+    return entries, None
 
 
 def collect_attribute_index(plugin, db_hosts, cache='cmk_conf', persist_cache=True):
