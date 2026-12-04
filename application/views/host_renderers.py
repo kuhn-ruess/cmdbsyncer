@@ -12,6 +12,7 @@ of the Host-action machinery (copy_as_new, bulk-label processors).
 """
 import re
 from datetime import datetime
+from types import SimpleNamespace
 
 from flask import g, request, url_for
 from flask_login import current_user
@@ -740,13 +741,18 @@ def _render_cmdb_template(view, _context, model, _name):
         html.append('</div></details>')
     return Markup(''.join(html))
 
-def _render_cmdb_match_label(_view, _context, model, _name):
+def _render_template_conditions(_view, _context, model, _name):
     """
-    Render CMDB Match as badge label
+    The conditions of a template, rendered like the ones of a rule.
     """
-    if not model.cmdb_match:
-        return Markup('<span class="text-muted">N/A</span>')
-    return Markup(f'<span class="badge badge-primary">{escape(model.cmdb_match)}</span>')
+    # pylint: disable-next=import-outside-toplevel,cyclic-import
+    from application.modules.rule.views import _render_condition_typ, _render_full_conditions
+    if not model.cmdb_condition_typ:
+        return Markup('<span class="text-muted">assigned by hand</span>')
+    rule = SimpleNamespace(condition_typ=model.cmdb_condition_typ,
+                           conditions=model.cmdb_conditions or [])
+    return _render_condition_typ(None, None, rule, None) \
+        + _render_full_conditions(None, None, rule, None)
 
 
 def get_rule_json(_view, _context, model, _name):

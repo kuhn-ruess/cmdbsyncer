@@ -17,6 +17,8 @@ from mongoengine.errors import DoesNotExist, ValidationError
 from application import app, logger, log
 from application._version import __version__ as _SYNCER_VERSION
 from application.models.host import Host
+from application.models.host_templates import (condition_templates, migrate_cmdb_match,
+                                               sync_condition_template)
 from application.modules.debug import ColorCodes as CC
 from application.plugins.checkmk.poolfolder import remove_seat
 from application.plugins.checkmk.server_schedule import sync_cron_group
@@ -472,13 +474,13 @@ def delete_inventory(prefix_only, hostname, debug):  # pylint: disable=unused-ar
 @_cli_sys.command('update_cmdb')
 def update_cmdb():
     """
-    Updats Templates on all Hosts in Database
+    Re-apply the conditions of every template to all hosts
     """
     print(f"{CC.HEADER} ***** Update Templates ***** {CC.ENDC}")
-    for host in Host.get_export_hosts():
-        logger.debug("Handling Host %s", host.hostname)
-        host.get_cmdb_template()
-        host.save()
+    for template in Host.objects(id__in=[entry[0] for entry in condition_templates(True)]):
+        added, removed = sync_condition_template(template)
+        print(f"{CC.OKGREEN}  ** {CC.ENDC}{template.hostname}: "
+              f"{added} added, {removed} removed")
     print(f"{CC.OKGREEN}  ** {CC.ENDC}Done")
 
 #.
@@ -794,6 +796,16 @@ def _migrate_project_collection():
     print(f" -> Migrated {moved} project(s), removed legacy collection")
 
 
+def _migrate_cmdb_match():
+    """Template conditions replaced the CMDB Match Rule of a template."""
+    print("Convert the CMDB Match Rule of templates into conditions")
+    report = migrate_cmdb_match()
+    if not report:
+        print(" -> Nothing to convert")
+    for name, outcome in report:
+        print(f" -> {name}: {outcome}")
+
+
 def _warn_migrated_account_settings(config):
     """
     Warn loudly if the deprecated CHECK_FOR_VALID_HOSTNAME / REQUIRE_FQDN
@@ -880,6 +892,8 @@ def self_configure():
 
     # Rule Projects became generic Projects
     _migrate_project_collection()
+
+    _migrate_cmdb_match()
 
     # Keep every TTL in sync with its configured retention. MongoEngine
     # only creates those indexes, it never updates their

@@ -28,6 +28,8 @@ docu_links = {
     'attribute_values': 'https://docs.cmdbsyncer.de/basics/attribute_values/',
     'data_quality_checks': 'https://docs.cmdbsyncer.de/basics/data_quality_checks/',
     'data_cleanup': 'https://docs.cmdbsyncer.de/basics/data_cleanup/',
+    'custom_attributes_to_templates':
+        'https://docs.cmdbsyncer.de/cmdb/#templates-from-custom-attributes',
 
     # Enterprise features — referenced from cmdbsyncer_enterprise views.
     'ent_overview': 'https://docs.cmdbsyncer.de/enterprise/',

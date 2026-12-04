@@ -26,6 +26,13 @@
    normal table. #}
 {% block model_menu_bar_after_filters %}
   {{ super() }}
+  {% if config.get('CMDB_MODE') %}
+  <li class="nav-item">
+    <a class="nav-link" href="{{ get_url('.to_templates_view') }}"
+       title="Turn the rules setting an attribute into CMDB templates">
+      <i class="fa fa-tags"></i> Create Templates</a>
+  </li>
+  {% endif %}
   <li class="nav-item ml-auto">
     <a class="nav-link" id="ca-view-toggle" href="#"></a>
   </li>

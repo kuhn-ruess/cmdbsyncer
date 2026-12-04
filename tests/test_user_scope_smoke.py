@@ -38,12 +38,14 @@ import base64
 
 from application.models.account import Account
 from application.models.host import Host
+from application.modules.rule.models import FullCondition
 
 for account_name in ('account-a', 'account-b'):
     Account(name=account_name, type='custom', enabled=True).save()
 
-Host(hostname='linux-template', object_type='template',
-     cmdb_match='os:linux').save()
+Host(hostname='linux-template', object_type='template', cmdb_condition_typ='all',
+     cmdb_conditions=[FullCondition(match_type='tag', tag_match='equal', tag='os',
+                                    value_match='equal', value='linux')]).save()
 
 for hostname, account_name, labels, is_object in (
         ('host-a', 'account-a', {'os': 'linux'}, False),
@@ -57,12 +59,9 @@ for hostname, account_name, labels, is_object in (
         ('object-c', 'account-a', {'os': 'windows'}, True),
         ('object-d', 'account-b', {'os': 'linux'}, True),
 ):
-    fixture_host = Host(hostname=hostname, labels=labels, is_object=is_object,
-                        source_account_name=account_name)
-    # Templates are attached by set_account() during an import; here the
-    # hosts are made directly, so ask for the match explicitly.
-    fixture_host.get_cmdb_template()
-    fixture_host.save()
+    # The template comes by its condition on save
+    Host(hostname=hostname, labels=labels, is_object=is_object,
+         source_account_name=account_name).save()
 
 
 def make_user(email, accounts=(), templates=()):

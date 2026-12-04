@@ -13,7 +13,9 @@ from application.helpers.shadow_data import report_unknown_host, shadow_view_act
 from application.models.host_cleanup import HostQuerySet, relation_target
 from application.models.host_create_time import stamp_create_time
 from application.models.host_labels import HostLabelsMixin
-from application.models.host_templates import parse_cmdb_match, clear_consumer_cache
+from application.models.host_templates import (clear_consumer_cache,
+                                               apply_condition_templates_on_save)
+from application.modules.rule.models import rule_types
 from application.models.account import (
     account_is_master, report_master_skip, object_types,
     CMDB_SOURCE_ACCOUNT_ID, CMDB_SOURCE_ACCOUNT_NAME)
@@ -118,10 +120,18 @@ class Host(HostLabelsMixin, db.Document):
     cmdb_fields = db.ListField(field=db.EmbeddedDocumentField(document_type="CmdbField"))
     cmdb_templates = db.ListField(
         field=db.ReferenceField(document_type='Host', reverse_delete_rule=PULL))
+    # Former "label:value" assignment of a template, replaced by the
+    # conditions below. `sys self_configure` converts what is left.
     cmdb_match = db.StringField(max_length=255)
-
-    # Class-level cache for template matching (populated via prefetch_templates())
-    _template_match_cache = None
+    # A template with conditions is given to every host they match
+    # (see host_templates).
+    cmdb_condition_typ = db.StringField(choices=rule_types)
+    cmdb_conditions = db.ListField(
+        field=db.EmbeddedDocumentField(document_type="FullCondition"))
+    # The templates of a host given by their conditions. Only these come
+    # off again when the conditions stop matching, a template assigned by
+    # hand stays.
+    cmdb_templates_by_condition = db.ListField(field=db.ObjectIdField())
 
 
     no_autodelete = db.BooleanField(default=False)
@@ -423,87 +433,6 @@ class Host(HostLabelsMixin, db.Document):
         return old_name
 
 
-    @classmethod
-    def prefetch_templates(cls):
-        """
-        Pre-load all matchable templates into a class-level cache.
-        Call this once before processing many hosts to avoid repeated DB queries.
-        Only fetches the fields needed for matching (id, cmdb_match).
-        """
-        cls._template_match_cache = list(
-            cls.objects(object_type='template', cmdb_match__ne=None,
-                        deleted_at__exists=False).only('id', 'cmdb_match')
-        )
-
-    @classmethod
-    def clear_template_cache(cls):
-        """Invalidate the template match cache (e.g. after template changes)."""
-        cls._template_match_cache = None
-
-    def get_cmdb_template(self):
-        """
-        Find and merge ALL matching CMDB templates based on label matching.
-
-        Searches template objects (object_type='template') whose cmdb_match pattern
-        matches against the labels of this host. ALL matching templates are collected
-        and merged into self.cmdb_templates — already assigned templates are kept,
-        newly matching ones are added (deduplicated), so an existing assignment is
-        never dropped by a re-run.
-
-        For performance with many hosts, call Host.prefetch_templates() once before
-        processing a batch — the template list is then reused without further DB queries.
-
-        Pattern syntax in cmdb_match:
-        - Format: "label:value" for exact match (whitespace around colon is stripped)
-
-        Returns:
-            bool: True if at least one template was matched and assigned, False otherwise
-        """
-        if not self.labels:
-            return False
-
-        if Host._template_match_cache is not None:
-            template_list = Host._template_match_cache
-        else:
-            try:
-                template_list = list(
-                    Host.objects(object_type='template', cmdb_match__ne=None,
-                                 deleted_at__exists=False)
-                        .only('id', 'cmdb_match')
-                )
-            except Exception as exp:  # pylint: disable=broad-exception-caught
-                # Never break the enclosing import, but say so — otherwise a
-                # database hiccup looks exactly like "no template matched".
-                logger.warning("Could not load CMDB templates for %s: %s",
-                               getattr(self, 'hostname', '?'), exp)
-                return False
-
-        matched = []
-        for template in template_list:
-            parsed = parse_cmdb_match(template.cmdb_match)
-            if not parsed:
-                continue
-            key, value = parsed
-            if self.labels.get(key) == value:
-                matched.append(template)
-
-        if matched:
-            existing = list(self.cmdb_templates or [])
-            existing_ids = {template.id for template in existing}
-            added = False
-            for template in matched:
-                if template.id not in existing_ids:
-                    existing.append(template)
-                    existing_ids.add(template.id)
-                    added = True
-            if added:
-                self.cmdb_templates = existing
-                # Templates feed into the cached host attributes — drop the
-                # cache so the next export recomputes with the new templates.
-                self.cache = {}
-            return True
-        return False
-
     def apply_account_templates(self, template_ids):
         """
         Give the host the CMDB templates its import account applies
@@ -774,7 +703,6 @@ class Host(HostLabelsMixin, db.Document):
 
         if account_dict.get('cmdb_object'):
             self.no_autodelete = True
-            self.get_cmdb_template()
             self.ensure_cmdb_default_fields()
 
         self.apply_account_templates(account_dict.get('auto_apply_templates'))
@@ -1071,6 +999,10 @@ class Host(HostLabelsMixin, db.Document):
 
 # A host records when it was created, no matter which path saved it.
 signals.pre_save.connect(stamp_create_time, sender=Host)
+
+# A host gets and loses the templates with conditions whenever the data
+# they look at changes, whichever path saved it.
+signals.pre_save.connect(apply_condition_templates_on_save, sender=Host)
 
 # Template values live in every consumer's attribute cache, so editing a
 # template has to invalidate it — no matter which entry point wrote it.

@@ -3,11 +3,13 @@ Custom Attribute Rule Model View
 """
 import json
 
-from flask import g, jsonify, request
+from flask import abort, flash, g, jsonify, redirect, request, url_for
 from flask_admin import expose
 from flask_login import current_user
 from markupsafe import Markup, escape
 from wtforms import StringField
+from application import app
+from application.docu_links import docu_links
 from application.helpers.sates import add_changes
 from application.models.user import is_readonly
 from application.modules.rule.views import (RuleModelView, _render_attribute_outcomes,
@@ -158,6 +160,54 @@ class CustomAttributeView(RuleModelView):
             add_changes()
             invalidate_host_rule_caches()
         return jsonify(ok=True, renamed=rename, sort_changes=changes)
+
+    @expose('/to_templates', methods=('GET', 'POST'))
+    def to_templates_view(self):
+        """
+        Turn the rules setting one attribute into CMDB templates with the
+        conditions of the rule. GET shows the rules of ``attribute``, POST
+        creates the templates of the ticked rules and disables the rules.
+        """
+        # pylint: disable=import-outside-toplevel
+        from application.helpers.secret_access import is_scoped
+        from application.modules.custom_attributes import to_templates
+        from application.modules.rule.views import _render_full_conditions
+        if not app.config.get('CMDB_MODE'):
+            abort(404)
+        attribute = (request.values.get('attribute') or '').strip()
+        if request.method == 'POST':
+            if is_readonly(current_user) or is_scoped(current_user) \
+                    or not current_user.has_right('objects'):
+                flash('You need the Objects right and no account or template '
+                      'limit to create templates.', 'error')
+                return redirect(url_for('.to_templates_view', attribute=attribute))
+            selected = set(request.form.getlist('rule'))
+            entries = [
+                (rule, request.form.get(f'name_{rule.id}'),
+                 request.form.get(f'attributes_{rule.id}'))
+                for rule in self.model.objects(id__in=list(selected), enabled=True)
+            ]
+            if not entries:
+                flash('Tick the rules to turn into templates.', 'warning')
+                return redirect(url_for('.to_templates_view', attribute=attribute))
+            try:
+                created = to_templates.create_templates(entries)
+            except ValueError as error:
+                flash(f'Nothing created: {error}', 'error')
+                return redirect(url_for('.to_templates_view', attribute=attribute))
+            invalidate_host_rule_caches()
+            add_changes()
+            flash('Created templates, the rules are disabled: '
+                  + ', '.join(f'{name} ({hosts} hosts)' for name, hosts in created),
+                  'success')
+            return redirect(url_for('.to_templates_view', attribute=attribute))
+        rows, overlap = to_templates.candidates(attribute) if attribute else ([], 0)
+        for row in rows:
+            row['conditions'] = _render_full_conditions(None, None, row['rule'], None)
+        return self.render('admin/custom_attribute_to_templates.html',
+                           attributes=to_templates.attribute_names(),
+                           attribute=attribute, rows=rows, overlap=overlap,
+                           docu_link=docu_links['custom_attributes_to_templates'])
 
     def is_accessible(self):
         """ Overwrite """

@@ -1,0 +1,99 @@
+{% extends 'admin/master.html' %}
+
+{% block body %}
+<div class="container-fluid" style="margin-top: 1rem;">
+  <h1 style="margin-bottom: 0.75rem;"><i class="fa fa-tags"></i> Templates from Custom Attributes</h1>
+  <p class="text-muted">
+    Pick an attribute. Every enabled rule setting it can become a CMDB template with the
+    conditions of the rule: the template goes to every host the conditions match and comes
+    off a host that stops matching. The rule is disabled when its template is created.
+    <a href="{{ docu_link }}" target="_blank" class="badge badge-light">
+      <i class="fa fa-info-circle"></i> Documentation</a>
+  </p>
+
+  <form method="GET" class="form-inline" style="gap: 0.5rem; margin-bottom: 1rem;">
+    <label for="ca_attribute">Attribute</label>
+    <select class="form-control" id="ca_attribute" name="attribute" onchange="this.form.submit()">
+      <option value="">select attribute</option>
+      {% for name in attributes %}
+      <option value="{{ name }}" {% if name == attribute %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+    <noscript><button type="submit" class="btn btn-secondary">Show rules</button></noscript>
+  </form>
+
+  {% if attribute and not rows %}
+  <p class="text-muted">No enabled rule sets {{ attribute }}.</p>
+  {% endif %}
+
+  {% if rows %}
+  {% if overlap %}
+  <div class="alert alert-warning">
+    {{ overlap }} host(s) match more than one of these rules. As templates they would carry
+    all of them, and the first template providing an attribute wins, not the last rule.
+  </div>
+  {% endif %}
+  <form method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="attribute" value="{{ attribute }}">
+    <div class="table-responsive">
+      <table class="table table-striped">
+        <thead>
+          <tr>
+            <th></th>
+            <th>Rule</th>
+            <th>Conditions</th>
+            <th>Hosts</th>
+            <th>Template name</th>
+            <th>Template attributes <small class="text-muted">(name: value per line)</small></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+          {% set rule_id = row.rule.id|string %}
+          <tr>
+            <td><input type="checkbox" class="ca-rule" name="rule" value="{{ rule_id }}"
+                       aria-label="Create a template from {{ row.rule.name }}"></td>
+            <td>
+              <strong>{{ row.rule.name }}</strong><br>
+              <code>{{ attribute }} = {{ row.value }}</code>
+            </td>
+            <td style="min-width: 18rem;">
+              {% if row.rule.condition_typ == 'anyway' %}
+              <span class="badge badge-secondary">every host</span>
+              {% else %}
+              <span class="badge badge-secondary">{{ 'all must match' if row.rule.condition_typ == 'all' else 'any can match' }}</span>
+              {{ row.conditions }}
+              {% endif %}
+            </td>
+            <td>{{ row.hosts }}</td>
+            <td><input type="text" class="form-control" name="name_{{ rule_id }}"
+                       value="{{ row.name }}" aria-label="Template name"></td>
+            <td><textarea class="form-control" name="attributes_{{ rule_id }}" rows="3"
+                          style="font-family: monospace; min-width: 16rem;"
+                          aria-label="Template attributes">{{ row.attributes }}</textarea></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <button type="submit" class="btn btn-primary" id="ca_submit" disabled
+            onclick="return confirm('Create the templates and disable their rules?')">
+      <i class="fa fa-plus"></i> Create <span id="ca_count">0</span> template(s)
+    </button>
+  </form>
+  <script>
+    (function () {
+      function update() {
+        var count = document.querySelectorAll('.ca-rule:checked').length;
+        document.getElementById('ca_count').textContent = count;
+        document.getElementById('ca_submit').disabled = count === 0;
+      }
+      document.querySelectorAll('.ca-rule').forEach(function (box) {
+        box.addEventListener('change', update);
+      });
+    }());
+  </script>
+  {% endif %}
+</div>
+{% endblock %}

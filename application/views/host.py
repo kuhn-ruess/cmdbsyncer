@@ -60,7 +60,6 @@ from application.views.default import DefaultModelView, row_action_target
 from application.views.host_widgets import (
     StaticLabelField,
     StaticTemplateLabelField,
-    CmdbMatchField,
     StaticLogField,
 )
 from application.views.host_filters import (
@@ -87,9 +86,9 @@ from application.views.host_renderers import (
     get_rule_json,
     _render_cmdb_fields,
     _render_cmdb_fields_preview,
-    _render_cmdb_match_label,
     _render_cmdb_template,
     _render_cmdb_template_preview,
+    _render_template_conditions,
     _render_datetime,
     _render_hostname_with_location,
     _render_labels,
@@ -110,7 +109,8 @@ from application.models.host import (
 from application.models.host_templates import (
     assignable_templates,
     scope_hosts_to_templates,
-    sync_template_assignment,
+    has_conditions,
+    sync_condition_template,
 )
 from application.models.host_label_event import HostLabelEvent
 from application.models.config import Config
@@ -853,7 +853,9 @@ def _process_copy_as_new(label):
         for f in (source.cmdb_fields or [])
     ]
     clone.cmdb_templates = list(source.cmdb_templates or [])
-    clone.cmdb_match = source.cmdb_match
+    clone.cmdb_condition_typ = source.cmdb_condition_typ
+    clone.cmdb_conditions = list(source.cmdb_conditions or [])
+    clone.cmdb_templates_by_condition = list(source.cmdb_templates_by_condition or [])
     clone.lifecycle_state = source.lifecycle_state or 'active'
     clone.last_import_sync = datetime.utcnow()
     clone.last_import_seen = datetime.utcnow()
@@ -1150,6 +1152,7 @@ class ObjectModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-ancestor
         'cmdb_templates',
         'sync_id',
         'cmdb_match',
+        'cmdb_templates_by_condition',
         'last_import_id',
         'create_time',
         'labels',
@@ -1198,7 +1201,6 @@ class ObjectModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-ancestor
         'inventory': format_inventory,
         'cache': format_cache,
         'cmdb_fields': _render_cmdb_fields_preview,
-        'cmdb_match': _render_cmdb_match_label,
         'object_type': _render_object_type_icon,
         'lifecycle_state': _render_lifecycle_state,
     }
@@ -1212,7 +1214,6 @@ class ObjectModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-ancestor
         'inventory': _render_inventory_grid,
         'cache': format_cache,
         'cmdb_fields': _render_cmdb_fields,
-        'cmdb_match': _render_cmdb_match_label,
         'object_type': _render_object_type_icon,
         'lifecycle_state': _render_lifecycle_state,
     }
@@ -1234,7 +1235,6 @@ class ObjectModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-ancestor
         'inventory': StaticLabelField,
         'log': StaticLogField,
         'hostname': StringField,
-        'cmdb_match': CmdbMatchField,
     }
 
     form_rules = [
@@ -1245,6 +1245,9 @@ class ObjectModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-ancestor
         rules.FieldSet(('cmdb_fields',), "CMDB Fields"),
     ]
 
+    # Only templates are assigned by conditions, see TemplateModelView
+    form_excluded_columns = ('cmdb_match', 'cmdb_condition_typ', 'cmdb_conditions',
+                             'cmdb_templates_by_condition')
     form_args = {
         "hostname": {
             "label": 'Object Name'
@@ -1252,9 +1255,6 @@ class ObjectModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-ancestor
         "object_type": {
             "label": 'Object Type'
         },
-        "cmdb_match": {
-            "label": 'CMDB Match Rule'
-        }
     }
 
     form_subdocuments = {
@@ -1547,12 +1547,15 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
             return False
         return super().is_action_allowed(name)
 
-    def _resync_assignments(self, ids, remove_stale):
+    @action('resync_assignments', 'Re-apply conditions',
+            'Re-run the conditions of the selected template(s)? Every host they '
+            'match gets the template. A host they gave it to and that no longer '
+            'matches loses it, hosts it was assigned to by hand keep it.')
+    def action_resync_assignments(self, ids):
         """
-        Re-apply the selected templates to the hosts. Editing a template
-        deliberately does not re-match anything — this is the manual
-        trigger for it. Templates without a `cmdb_match` pattern are only
-        ever assigned by hand and are therefore skipped.
+        Re-apply the conditions of the selected templates to all hosts,
+        for a template saved in another process or hosts changed directly
+        in the database. Templates without conditions are skipped.
         """
         if is_scoped(current_user):
             # Goes over all hosts matching the template, not just their own
@@ -1562,50 +1565,52 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
         skipped = []
         for template in Host.objects(id__in=ids, object_type='template',
                                      deleted_at__exists=False):
-            result = sync_template_assignment(template,
-                                              remove_stale=remove_stale)
-            if result is None:
+            if not has_conditions(template):
                 skipped.append(template.hostname)
                 continue
+            result = sync_condition_template(template)
             added += result[0]
             removed += result[1]
-        Host.clear_template_cache()
         if added or removed:
             add_changes()
-        message = f'Re-matched templates: {added} assignment(s) added'
-        message += (f', {removed} removed.' if remove_stale else '.')
-        flash(message, 'success' if added or removed else 'info')
+        flash(f'Re-applied conditions: {added} assignment(s) added, {removed} removed.',
+              'success' if added or removed else 'info')
         if skipped:
-            flash('No CMDB match pattern, assignments left untouched: '
+            flash('No conditions, assignments left untouched: '
                   + ', '.join(skipped), 'warning')
         return redirect(request.referrer or url_for('.index_view'))
-
-    @action('resync_assignments', 'Re-apply to matching hosts',
-            'Re-run the label match of the selected template(s)? Every host '
-            'matching the pattern gets the template. Existing assignments '
-            'are kept.')
-    def action_resync_assignments(self, ids):
-        """Assign the selected templates to everything matching now."""
-        return self._resync_assignments(ids, remove_stale=False)
-
-    @action('resync_assignments_strict',
-            'Re-apply and remove from non-matching hosts',
-            'Re-run the label match AND take the selected template(s) off '
-            'every host that does not match the pattern? This also removes '
-            'assignments that were made by hand.')
-    def action_resync_assignments_strict(self, ids):
-        """
-        Same, but the pattern becomes authoritative: a host that does not
-        match loses the template — including a host somebody assigned it
-        to by hand, which is why this is its own action.
-        """
-        return self._resync_assignments(ids, remove_stale=True)
 
     form_rules = [
         rules.HTML(CMDB_FIELDS_FORM_CSS),
         rules.Field('hostname'),
-        rules.FieldSet(('cmdb_fields', 'cmdb_match'), "CMDB Fields"),
+        rules.FieldSet(('cmdb_fields',), "CMDB Fields"),
+        rules.FieldSet(('cmdb_condition_typ', 'cmdb_conditions'),
+                       "Assign by Conditions"),
     ]
+    form_excluded_columns = ('cmdb_match', 'cmdb_templates_by_condition')
+    form_args = {
+        **ObjectModelView.form_args,
+        'cmdb_conditions': {'label': 'Conditions'},
+    }
+
+    def scaffold_form(self):
+        """
+        The condition type offers No conditions first. Set here, the
+        converter would otherwise take the choices of the model field.
+        """
+        # pylint: disable-next=import-outside-toplevel
+        from application.modules.rule.models import rule_types
+        form_class = super().scaffold_form()
+        form_class.cmdb_condition_typ = SelectField(
+            'Condition Type',
+            choices=[('', 'No conditions')] + list(rule_types),
+            validators=[Optional()],
+            description="With conditions the template goes to every host "
+                        "they match, on every save of the host and of the "
+                        "template, and comes off a host that stops matching. "
+                        "A host it was assigned to by hand keeps it. They "
+                        "see the account, labels and inventory of the host.")
+        return form_class
 
     column_exclude_list = [
         'source_account_id',
@@ -1628,7 +1633,7 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
         # A template is neither imported nor exported on its own, so
         # everything a host carries for those two — staleness, the
         # Checkmk site pool, the project scope, relations — is empty
-        # noise here. The list keeps name, attributes, match and
+        # noise here. The list keeps name, attributes, conditions and
         # lifecycle; `deleted_at` is always empty because the query
         # filters archived templates out.
         'is_stale',
@@ -1639,10 +1644,35 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
         'relations',
         'pool_site',
         'project',
+        'cmdb_match',
+        'cmdb_templates_by_condition',
+        'cmdb_condition_typ',
     ]
+    column_formatters = {
+        **ObjectModelView.column_formatters,
+        'cmdb_conditions': _render_template_conditions,
+    }
+    column_formatters_detail = {
+        **ObjectModelView.column_formatters_detail,
+        'cmdb_conditions': _render_template_conditions,
+    }
+    column_labels = {
+        **ObjectModelView.column_labels,
+        'cmdb_conditions': 'Conditions',
+    }
 
     _force_object_type = 'template'
     column_default_sort = 'hostname'
+
+    def __init__(self, model, **kwargs):
+        """The condition rows look like the ones of the rules."""
+        # pylint: disable-next=import-outside-toplevel
+        from application.modules.rule.views import form_subdocuments_template
+        self.form_subdocuments = {
+            **ObjectModelView.form_subdocuments,
+            'cmdb_conditions': form_subdocuments_template['conditions'],
+        }
+        super().__init__(model, **kwargs)
 
     def get_query(self):
         """
@@ -1667,10 +1697,20 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
         # receiver in application.models.host_templates — which hosts
         # carry the template is a separate question, and re-matching is
         # never implicit.
-        if not is_created:
+        # No conditions is stored as None, the model takes only the rule types
+        model.cmdb_condition_typ = model.cmdb_condition_typ or None
+        if not is_created and not has_conditions(model):
             flash('Template saved. Which hosts carry it stays as it is — '
                   'use "Re-apply to matching hosts" in the template list '
                   'to re-run the match.', 'info')
+
+    def after_model_change(self, form, model, is_created):
+        """A template with conditions goes to the hosts they match now."""
+        super().after_model_change(form, model, is_created)
+        if has_conditions(model):
+            added, removed = sync_condition_template(model)
+            flash(f'Template assigned by its conditions: {added} host(s) '
+                  f'added, {removed} removed.', 'info')
 
 
 class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-methods,too-many-ancestors,too-many-instance-attributes
@@ -1715,6 +1755,7 @@ class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-met
         'last_import_id',
         'last_import_sync',
         'cmdb_match',
+        'cmdb_templates_by_condition',
         'lifecycle_state_changed_at',
         'is_stale',
         'stale_since',
@@ -1897,6 +1938,9 @@ class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-met
         'project': HostProjectSelectField,
     }
 
+    # Only templates are assigned by conditions, see TemplateModelView
+    form_excluded_columns = ('cmdb_match', 'cmdb_condition_typ', 'cmdb_conditions',
+                             'cmdb_templates_by_condition')
     form_args = {
         'cmdb_templates': {
             'label': 'Assigned Templates',
