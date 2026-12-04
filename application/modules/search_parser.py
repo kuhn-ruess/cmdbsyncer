@@ -8,7 +8,8 @@ and parentheses. Each leaf is either a bare term (matched against
 other field name is looked up under both `labels.<field>` and
 `inventory.<field>`, and `labels.x:y` / `inventory.x:y` route
 explicitly. Short forms save typing: `h:` for `hostname:`, `l.x:` for
-`labels.x:` and `i.x:` for `inventory.x:`.
+`labels.x:` and `i.x:` for `inventory.x:`. `source_account:` matches the
+name of the account that imported the host.
 
 Values are treated as MongoDB regex (case-insensitive). A trailing
 or embedded `*` is translated to `.*` and `?` to `.` so common Lucene
@@ -59,6 +60,7 @@ _FIELD_ALIASES = {
     'host': 'hostname',
     'created': 'create_time',
     'created_at': 'create_time',
+    'source_account': 'source_account_name',
 }
 _FIELD_PREFIX_ALIASES = (
     ('l.', 'labels.'),
@@ -444,8 +446,8 @@ def _leaf_to_mongo(field, value, mode, tzinfo):
             _dict_match_expr('inventory', regex_str, 'v'),
         ]}
 
-    if field == 'hostname':
-        return {'hostname': {'$regex': regex_str, '$options': 'i'}}
+    if field in ('hostname', 'source_account_name'):
+        return {field: {'$regex': regex_str, '$options': 'i'}}
 
     if field.startswith('labels.') or field.startswith('inventory.'):
         return value_regex_query(field, regex_str)

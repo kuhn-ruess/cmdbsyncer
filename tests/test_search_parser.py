@@ -211,6 +211,10 @@ class ShortFieldFormTests(unittest.TestCase):
         self.assertEqual(parse_search('h:web'), parse_search('hostname:web'))
         self.assertEqual(parse_search('host:web'), parse_search('hostname:web'))
 
+    def test_source_account_targets_the_import_account(self):
+        self.assertEqual(parse_search('source_account:snow*'),
+                         {'source_account_name': {'$regex': 'snow.*', '$options': 'i'}})
+
     def test_short_form_is_case_insensitive(self):
         self.assertEqual(parse_search('H:web'), parse_search('hostname:web'))
 
