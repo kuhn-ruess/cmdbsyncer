@@ -351,6 +351,14 @@
                     {% if result.urls | length > 1 %}
                     <span class="badge badge-info ml-1">{{ record.table }}</span>
                     {% endif %}
+                    {% if record.sys_id %}
+                    <button type="button" class="btn btn-sm btn-outline-secondary float-right relations-show"
+                            data-sys-id="{{ record.sys_id }}" data-table="{{ record.table }}"
+                            data-title="{{ record.hostname or record.sys_id }}"
+                            title="Show the relations of this CI in the panel">
+                        <i class="fa fa-sitemap"></i> Relations
+                    </button>
+                    {% endif %}
                 </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
@@ -376,6 +384,18 @@
             {% endif %}
         </div>
     </div>
+
+    {% include 'admin/_servicenow_record_panel.html' %}
+    <script>
+        // The relations of a record open in the panel on the right
+        document.querySelectorAll('.relations-show').forEach(function (button) {
+            button.addEventListener('click', function () {
+                window.snowRecordPanel.show(button.dataset.title,
+                    [{table: button.dataset.table, sys_id: button.dataset.sysId}],
+                    null, null, true);
+            });
+        });
+    </script>
     {% endif %}
 
     <script>

@@ -194,8 +194,10 @@ class TestCompareList(unittest.TestCase):
 class TestRecord(unittest.TestCase):
     """Every field of one record, for the list page"""
 
-    def _record(self, found, url='/?account=snow&table=cmdb_ci&sys_id=a1', host=None):
+    def _record(self, found, url='/?account=snow&table=cmdb_ci&sys_id=a1', host=None,
+                relations=()):
         syncer_instance = MagicMock(name='syncer', config={})
+        syncer_instance.get_table.side_effect = lambda *args, **kwargs: iter(relations)
         host_model = MagicMock(name='Host')
         host_model.objects.return_value.first.return_value = host
         app = Flask(__name__)
@@ -216,9 +218,17 @@ class TestRecord(unittest.TestCase):
 
     def test_the_fields_come_sorted(self):
         response, get = self._record({'name': 'srv01', 'monitor': 'false'})
-        self.assertEqual(response.get_json(),
-                         {'fields': [['monitor', 'false'], ['name', 'srv01']]})
+        self.assertEqual(response.get_json()['fields'],
+                         [['monitor', 'false'], ['name', 'srv01']])
         self.assertEqual(get.call_args.args[1:], ('cmdb_ci', 'a1'))
+
+    def test_relations_that_cannot_be_read_leave_the_fields(self):
+        def refused():
+            raise views.ServiceNowError('403 from cmdb_rel_ci')
+            yield  # pylint: disable=unreachable
+        response, _ = self._record({'name': 'srv01'}, relations=refused())
+        self.assertEqual(response.get_json(), {'fields': [['name', 'srv01']],
+                                               'relations_error': '403 from cmdb_rel_ci'})
 
     def test_a_missing_record_is_404(self):
         (_, status), _ = self._record(None)

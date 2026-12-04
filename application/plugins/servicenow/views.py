@@ -11,7 +11,8 @@ from application.models.account import Account, CustomEntry
 from application.models.host import Host
 
 from .syncer import (CLASS_FIELD, OUTSIDE_QUERY_CHUNK, ServiceNowError, SyncServiceNow,
-                     get_record, note_outside_query, query_fields, split_tables)
+                     get_record, note_outside_query, query_fields, record_relations,
+                     split_tables)
 
 DEFAULT_LIMIT = 25
 
@@ -191,6 +192,9 @@ class ServiceNowQueryView(BaseView):
                         if value and key != 'limit'},
             error=error,
             may_save=current_user.has_right('account'),
+            # The account settings the record panel reads with
+            record_args={key: form[key] for key in
+                         ('account', 'api_path', 'sysparm_display_value')},
         )
 
     @expose('/account-settings')
@@ -285,22 +289,36 @@ class ServiceNowQueryView(BaseView):
 
     @expose('/record')
     def record(self):
-        """ Every field of one ServiceNow record, for the list page """
+        """
+        Every field of one ServiceNow record and its relations, for the
+        list page. Relations that cannot be read leave the fields shown.
+        """
         form = self._form(request.args)
+        sys_id = request.args.get('sys_id', '')
+        answer = {}
         try:
             with self._syncer(form) as syncer:
-                found = get_record(syncer, request.args.get('table', ''),
-                                   request.args.get('sys_id', ''))
+                found = get_record(syncer, request.args.get('table', ''), sys_id)
+                if found is not None:
+                    answer = self._relations(syncer, sys_id)
         except ServiceNowError as error:
             return jsonify({'error': str(error)}), 502
         if found is None:
             return jsonify({'error': 'Record not found'}), 404
-        answer = {'fields': sorted(found.items())}
+        answer['fields'] = sorted(found.items())
         # Found in both: the attributes of the Syncer host next to them
         if hostname := request.args.get('host'):
             host = Host.objects(hostname=hostname).first()
             answer['host'] = sorted((host.labels or {}).items()) if host else []
         return jsonify(answer)
+
+    @staticmethod
+    def _relations(syncer, sys_id):
+        """ The relations of one CI, or why they could not be read """
+        try:
+            return {'relations': record_relations(syncer, sys_id)}
+        except ServiceNowError as error:
+            return {'relations_error': str(error)}
 
     @expose('/save-account', methods=('POST',))
     def save_account(self):

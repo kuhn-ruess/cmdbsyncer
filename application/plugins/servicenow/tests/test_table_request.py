@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import application.plugins.servicenow.syncer as snow
 from application.plugins.servicenow.syncer import (ServiceNowError, SyncServiceNow,
-                                                  parse_inventorize_tables)
+                                                  parse_inventorize_tables, record_relations)
 from tests.fakes import FakeProgress
 
 
@@ -318,6 +318,20 @@ class TestQueryTable(unittest.TestCase):
             'https://instance.service-now.com/api/now/table/cmdb_ci_linux_server',
             'https://instance.service-now.com/api/now/table/cmdb_ci_win_server'])
 
+    def test_the_sys_id_comes_along_outside_the_field_list(self):
+        # The relations of a record are read by its sys_id
+        instance = syncer(username='u', password='p', sysparm_fields='name')
+
+        def answer(*_args, params=None, **_kwargs):
+            fields = params['sysparm_fields'].split(',')
+            return FakeResponse(payload={'result': [
+                {key: value for key, value in {'name': 'srv01', 'sys_id': 'a1'}.items()
+                 if key in fields}]})
+        instance.inner_request = answer
+        record = instance.query_table('cmdb_ci_linux_server')['records'][0]
+        self.assertEqual(record['sys_id'], 'a1')
+        self.assertEqual(record['labels'], {'name': 'srv01'})
+
 
 class TestPaging(unittest.TestCase):
     """sysparm_limit pages a table, an empty one reads it in one request"""
@@ -620,6 +634,40 @@ class TestRecordHosts(unittest.TestCase):
     def test_a_record_without_a_relation_has_no_host(self):
         instance = self._with_relations(('LDOM-S02-ORA', 'ldom-s02'))
         self.assertEqual(instance.record_hosts({'name': 'lonely'}, 'rel'), [])
+
+
+class TestRecordRelations(unittest.TestCase):
+    """The relations of one CI for the query view"""
+
+    @staticmethod
+    def _end(sys_id, name, cls, label):
+        return ({'value': sys_id, 'display_value': name},
+                {'value': cls, 'display_value': label})
+
+    def test_the_other_ci_of_either_end_is_named(self):
+        own = self._end('a1', 'srv01', 'cmdb_ci_linux_server', 'Linux Server')
+        app = self._end('b2', 'db01', 'cmdb_ci_db_instance', 'Database Instance')
+        rack = self._end('c3', 'rack01', 'cmdb_ci_rack', 'Rack')
+        result = [
+            {'type': {'value': 't1', 'display_value': 'Runs on::Runs'},
+             'parent': app[0], 'child': own[0],
+             'parent.sys_class_name': app[1], 'child.sys_class_name': own[1]},
+            {'type': {'value': 't2', 'display_value': 'Contains::Contained by'},
+             'parent': own[0], 'child': rack[0],
+             'parent.sys_class_name': own[1], 'child.sys_class_name': rack[1]},
+        ]
+        instance = syncer(username='u', password='p',
+                          inventorize_relation_types='Runs on::Runs')
+        instance.inner_request = lambda *args, **kwargs: FakeResponse(
+            payload={'result': result})
+        self.assertEqual(record_relations(instance, 'a1'), [
+            {'type': 'Contains::Contained by', 'direction': 'child', 'name': 'rack01',
+             'sys_id': 'c3', 'class': 'cmdb_ci_rack', 'class_label': 'Rack',
+             'inventorized': False},
+            {'type': 'Runs on::Runs', 'direction': 'parent', 'name': 'db01',
+             'sys_id': 'b2', 'class': 'cmdb_ci_db_instance',
+             'class_label': 'Database Instance', 'inventorized': True},
+        ])
 
 
 class TestRelationIndex(unittest.TestCase):

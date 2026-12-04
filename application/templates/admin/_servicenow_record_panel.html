@@ -1,0 +1,325 @@
+{# The panel with every field and the relations of a ServiceNow record.
+   Needs `record_args`, the account settings the record is read with;
+   `key_fields` and `compare_host` are optional. Pages open it with
+   snowRecordPanel.show(title, [{table:, sys_id:}], host, row) and draw
+   a relation table with snowRecordPanel.relations(answer). #}
+<div class="card app-card shadow" id="record_panel"
+     style="display: none; position: fixed; top: 0; right: 0; bottom: 0; width: min(55rem, 60vw);
+            z-index: 1040; border-radius: 0; flex-direction: column;">
+    <div class="card-header d-flex align-items-center">
+        <strong id="panel_title" class="mr-auto text-truncate"></strong>
+        <button type="button" class="close ml-2" id="panel_close" title="Close (Esc)">&times;</button>
+    </div>
+    <div class="px-3 pt-2 form-inline">
+        <input type="search" class="form-control form-control-sm" id="field_filter"
+               placeholder="Filter fields and values"/>
+        {% if compare_host %}
+        <label class="ml-3 small">
+            <input type="checkbox" class="mr-1" id="all_fields"/>
+            All fields, not only the matched ones
+        </label>
+        {% endif %}
+    </div>
+    <div class="card-body pt-2" id="panel_body" style="overflow-y: auto; flex: 1;"></div>
+</div>
+<script>
+    (function () {
+        var recordUrl = '{{ url_for('.record', **record_args) | safe }}';
+
+        var panel = document.getElementById('record_panel');
+        var panelBody = document.getElementById('panel_body');
+        var fieldFilter = document.getElementById('field_filter');
+        var allFields = document.getElementById('all_fields');
+        var activeRow = null;
+
+        // The filter and All fields stay set from one name to the
+        // next, so the same field can be checked host after host
+        function applyFilter() {
+            var term = fieldFilter.value.trim().toLowerCase();
+            panelBody.querySelectorAll('tbody tr').forEach(function (row) {
+                row.hidden = (allFields && !allFields.checked && !row.dataset.both)
+                    || (term !== '' && row.dataset.search.indexOf(term) === -1);
+            });
+        }
+        fieldFilter.addEventListener('input', applyFilter);
+        if (allFields) { allFields.addEventListener('change', applyFilter); }
+
+        // The list moves aside, so all of it stays in view
+        function openPanel() {
+            panel.style.display = 'flex';
+            document.body.style.paddingRight = panel.offsetWidth + 'px';
+        }
+
+        function closePanel() {
+            panel.style.display = 'none';
+            document.body.style.paddingRight = '';
+            if (activeRow) { activeRow.classList.remove('table-active'); }
+            activeRow = null;
+        }
+        document.getElementById('panel_close').addEventListener('click', closePanel);
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape') { closePanel(); }
+        });
+
+        function cell(row, text, className) {
+            var td = row.insertCell();
+            td.textContent = text;
+            if (className) { td.className = className; }
+            return td;
+        }
+
+        // Values too common to tell anything when they match
+        // The fields of query and field list, shown without a match
+        var KEY_FIELDS = {{ (key_fields or []) | tojson }};
+        var TRIVIAL = ['true', 'false', 'yes', 'no', 'none', 'null', 'unknown'];
+
+        function normal(value) {
+            return String(value).trim().toLowerCase();
+        }
+
+        // How two values compare: 'same', 'similar' when one holds the
+        // other, else ''
+        function likeness(one, two) {
+            var a = normal(one);
+            var b = normal(two);
+            if (!a || !b) { return ''; }
+            if (a === b) { return 'same'; }
+            if (Math.min(a.length, b.length) >= 3
+                    && (a.indexOf(b) !== -1 || b.indexOf(a) !== -1)) {
+                return 'similar';
+            }
+            return '';
+        }
+
+        function worthMatching(value) {
+            var text = normal(value);
+            return text.length >= 3 && TRIVIAL.indexOf(text) === -1;
+        }
+
+        function codeCell(row, text) {
+            var td = cell(row, '');
+            var code = document.createElement('code');
+            code.textContent = text;
+            td.appendChild(code);
+            return td;
+        }
+
+        function fieldRow(body, name, value) {
+            var row = body.insertRow();
+            codeCell(row, name).style.width = '35%';
+            cell(row, value);
+            row.dataset.both = '1';
+            row.dataset.search = (name + ' ' + value).toLowerCase();
+        }
+
+        // With the Syncer host: every attribute of the host next to the
+        // ServiceNow fields of the same name or of the same or a
+        // similar value, whatever the field is called. The fields no
+        // attribute matched follow, shown with All fields.
+        function hostRows(body, snowPairs, hostPairs) {
+            var used = {};
+            hostPairs.forEach(function (pair) {
+                var name = pair[0];
+                var value = String(pair[1]);
+                var found = [];
+                snowPairs.forEach(function (field) {
+                    var how = likeness(value, field[1]);
+                    if (field[0] === name) {
+                        found.push({field: field, how: how || 'differs'});
+                    } else if (how && worthMatching(value) && worthMatching(field[1])) {
+                        found.push({field: field, how: how});
+                    }
+                });
+                var rank = {same: 0, similar: 1, differs: 2};
+                found.sort(function (x, y) { return rank[x.how] - rank[y.how]; });
+                var row = body.insertRow();
+                codeCell(row, name);
+                cell(row, value);
+                var fields = cell(row, '');
+                var values = cell(row, '');
+                var marks = cell(row, '');
+                found.forEach(function (match, i) {
+                    used[match.field[0]] = true;
+                    var sep = i ? document.createElement('br') : null;
+                    [fields, values, marks].forEach(function (td) {
+                        if (sep) { td.appendChild(sep.cloneNode()); }
+                    });
+                    var code = document.createElement('code');
+                    code.textContent = match.field[0];
+                    fields.appendChild(code);
+                    values.appendChild(document.createTextNode(match.field[1]));
+                    var mark = document.createElement('span');
+                    mark.className = {same: 'badge badge-success',
+                                      similar: 'badge badge-info',
+                                      differs: 'badge badge-warning'}[match.how];
+                    mark.textContent = match.how;
+                    marks.appendChild(mark);
+                });
+                row.dataset.both = found.length ? '1' : '';
+                row.dataset.search = [name, value].concat(found.map(function (match) {
+                    return match.field[0] + ' ' + match.field[1];
+                })).join(' ').toLowerCase();
+            });
+            // The fields of query and field list first, shown always
+            snowPairs.filter(function (field) { return !used[field[0]]; })
+                .sort(function (x, y) {
+                    return (KEY_FIELDS.indexOf(x[0]) === -1) - (KEY_FIELDS.indexOf(y[0]) === -1);
+                })
+                .forEach(function (field) {
+                    var row = body.insertRow();
+                    cell(row, '');
+                    cell(row, '');
+                    codeCell(row, field[0]);
+                    cell(row, field[1]);
+                    cell(row, '');
+                    row.dataset.both = KEY_FIELDS.indexOf(field[0]) !== -1 ? '1' : '';
+                    row.dataset.search = (field[0] + ' ' + field[1]).toLowerCase();
+                });
+        }
+
+        function table(record, answer, relationsOnly) {
+            var box = document.createElement('div');
+            var head = document.createElement('div');
+            head.className = 'font-weight-bold mt-2 mb-1';
+            head.textContent = record.table + ' ' + record.sys_id;
+            box.appendChild(head);
+            if (answer.error) {
+                var error = document.createElement('div');
+                error.className = 'text-danger';
+                error.style.whiteSpace = 'pre-line';
+                error.textContent = answer.error;
+                box.appendChild(error);
+                return box;
+            }
+            // The record card on the page shows the fields already
+            if (relationsOnly) {
+                box.appendChild(relations(answer));
+                return box;
+            }
+            var fields = document.createElement('table');
+            fields.className = 'table table-sm table-striped mb-0';
+            if (answer.host) {
+                var titles = fields.createTHead().insertRow();
+                ['Syncer attribute', 'Syncer value', 'ServiceNow field',
+                 'ServiceNow value', ''].forEach(function (title) {
+                    var th = document.createElement('th');
+                    // Sticky at the top of the panel, not below the navbar
+                    th.style.top = '0';
+                    th.textContent = title;
+                    titles.appendChild(th);
+                });
+            }
+            var body = fields.createTBody();
+            if (answer.host) {
+                hostRows(body, answer.fields.filter(function (pair) { return pair[1] !== ''; }),
+                         answer.host);
+            } else {
+                answer.fields.forEach(function (pair) { fieldRow(body, pair[0], pair[1]); });
+            }
+            box.appendChild(fields);
+            box.appendChild(relations(answer));
+            return box;
+        }
+
+        // The relations of the record, each other CI opens the same way
+        function relations(answer) {
+            var box = document.createElement('div');
+            var head = document.createElement('div');
+            head.className = 'font-weight-bold mt-3 mb-1';
+            head.textContent = 'Relations';
+            box.appendChild(head);
+            if (answer.relations_error || !answer.relations.length) {
+                var note = document.createElement('div');
+                note.className = answer.relations_error ? 'text-danger' : 'text-muted';
+                note.style.whiteSpace = 'pre-line';
+                note.textContent = answer.relations_error || 'No relations';
+                box.appendChild(note);
+                return box;
+            }
+            var list = document.createElement('table');
+            list.className = 'table table-sm table-striped mb-0';
+            var titles = list.createTHead().insertRow();
+            ['Type', 'Other CI is', 'Name', 'Class', 'sys_id'].forEach(function (title) {
+                var th = document.createElement('th');
+                th.style.top = '0';
+                th.textContent = title;
+                titles.appendChild(th);
+            });
+            var body = list.createTBody();
+            answer.relations.forEach(function (relation) {
+                var row = body.insertRow();
+                var type = cell(row, relation.type);
+                if (!relation.inventorized) {
+                    var mark = document.createElement('span');
+                    mark.className = 'badge badge-secondary ml-1';
+                    mark.textContent = 'not inventorized';
+                    mark.title = 'Not one of the relation types of the account';
+                    type.appendChild(mark);
+                }
+                cell(row, relation.direction);
+                var name = cell(row, '');
+                if (relation.sys_id) {
+                    var link = document.createElement('a');
+                    link.href = '#';
+                    link.className = 'relation-open';
+                    link.title = 'Show the fields and relations of this CI';
+                    link.dataset.records = JSON.stringify([{
+                        // The base table answers with the base fields only
+                        table: relation['class'] || 'cmdb_ci', sys_id: relation.sys_id}]);
+                    link.textContent = relation.name || relation.sys_id;
+                    name.appendChild(link);
+                } else {
+                    name.textContent = relation.name;
+                }
+                cell(row, relation.class_label
+                     + (relation['class'] && relation['class'] !== relation.class_label
+                        ? ' (' + relation['class'] + ')' : ''));
+                codeCell(row, relation.sys_id);
+                row.dataset.both = '1';
+                row.dataset.search = [relation.type, relation.direction, relation.name,
+                                      relation.class_label, relation['class'],
+                                      relation.sys_id].join(' ').toLowerCase();
+            });
+            box.appendChild(list);
+            return box;
+        }
+
+        // Every record of a name, read one request each. A later
+        // click may open something else meanwhile, the last one wins.
+        var shown = 0;
+        // relationsOnly leaves out the fields
+        function showRecords(title, records, host, row, relationsOnly) {
+            var current = ++shown;
+            if (activeRow) { activeRow.classList.remove('table-active'); }
+            activeRow = row || null;
+            if (activeRow) { activeRow.classList.add('table-active'); }
+            document.getElementById('panel_title').textContent = title;
+            panelBody.textContent = 'Reading from ServiceNow ...';
+            openPanel();
+            Promise.all(records.map(function (record) {
+                return fetch(recordUrl + '&table=' + encodeURIComponent(record.table)
+                             + '&sys_id=' + encodeURIComponent(record.sys_id)
+                             + (host ? '&host=' + encodeURIComponent(host) : ''),
+                             {credentials: 'same-origin'})
+                    .then(function (response) { return response.json(); })
+                    .catch(function () { return {error: 'Request failed'}; })
+                    .then(function (answer) { return table(record, answer, relationsOnly); });
+            })).then(function (boxes) {
+                if (current !== shown) { return; }
+                panelBody.textContent = '';
+                boxes.forEach(function (box) { panelBody.appendChild(box); });
+                applyFilter();
+            });
+        }
+
+        // A related CI opens in the panel, from the panel or a page
+        document.addEventListener('click', function (event) {
+            var link = event.target.closest('.relation-open');
+            if (!link) { return; }
+            event.preventDefault();
+            showRecords(link.textContent, JSON.parse(link.dataset.records));
+        });
+
+        window.snowRecordPanel = {show: showRecords, relations: relations};
+    })();
+</script>

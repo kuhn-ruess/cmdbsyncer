@@ -269,6 +269,41 @@ def get_record(syncer, table, sys_id):
     return syncer.flatten_record(found[0], keep_empty=True) if found else None
 
 
+def relation_types(config):
+    """ The relation types an account inventorizes with, empty for all """
+    return [x.strip() for x in str(config.get('inventorize_relation_types') or '').split(',')
+            if x.strip()]
+
+
+def record_relations(syncer, sys_id):
+    """
+    The relations of one CI, read from the relationship table with the
+    sys_id on either end. Every relation, whatever its type: a type the
+    account leaves out is marked, since a relation inventorize does not
+    use is what a debug view has to show. Per relation the type, the
+    role of the other CI (`parent` or `child`), its name, class and
+    sys_id.
+    """
+    types = relation_types(syncer.config)
+    relations = []
+    for record in syncer.get_table(
+            RELATION_TABLE, query=f"parent={sys_id}^ORchild={sys_id}",
+            fields='type,parent,child,parent.sys_class_name,child.sys_class_name',
+            display='all'):
+        values, names = pick_values(record, True), pick_values(record, False)
+        other = 'child' if values.get('parent') == sys_id else 'parent'
+        relations.append({
+            'type': names.get('type') or '',
+            'direction': other,
+            'name': names.get(other) or '',
+            'sys_id': values.get(other) or '',
+            'class': values.get(f"{other}.sys_class_name") or '',
+            'class_label': names.get(f"{other}.sys_class_name") or '',
+            'inventorized': not types or names.get('type') in types,
+        })
+    return sorted(relations, key=lambda x: (x['type'], x['direction'], x['name'].lower()))
+
+
 def split_tables(value):
     """
     The tables of a comma separated list. An empty custom field arrives
@@ -525,9 +560,7 @@ class SyncServiceNow(Plugin):
         paging through hundreds of thousands of rows for nothing.
         """
         conditions = []
-        if types := [x.strip() for x
-                     in str(self.config.get('inventorize_relation_types') or '').split(',')
-                     if x.strip()]:
+        if types := relation_types(self.config):
             conditions.append(f"type.nameIN{','.join(types)}")
         if table:
             # INSTANCEOF instead of '=': the Table API of a base table
@@ -879,16 +912,26 @@ class SyncServiceNow(Plugin):
         of the syncer. Returns the requests it did, what the instance said
         about the rate limit and the records of all tables as {'urls':,
         'params':, 'limits':, 'records': [{'table':, 'hostname':,
-        'labels':}]} — the hostname is empty for records the import
-        would skip.
+        'labels':, 'sys_id':}]}. The hostname is empty for records the
+        import would skip.
+
+        The sys_id is asked for even when the field list leaves it out,
+        the relations of a record are read by it; it is then not shown
+        among the fields.
         """
         params = self.table_params(limit)
+        asked = split_tables(params.get('sysparm_fields'))
+        if asked and 'sys_id' not in asked:
+            params['sysparm_fields'] = ','.join(asked + ['sys_id'])
         records = []
         for table in split_tables(tables):
             records += [{'table': table, 'labels': self.flatten_record(x, keep_empty=True)}
                         for x in self.read_page(table, params)]
         for record in records:
-            record['hostname'] = ', '.join(self.record_hostnames(record['labels']))
+            labels = record['labels']
+            shown = not asked or 'sys_id' in asked
+            record['sys_id'] = labels.get('sys_id', '') if shown else labels.pop('sys_id', '')
+            record['hostname'] = ', '.join(self.record_hostnames(labels))
         return {
             'urls': [self.table_url(x) for x in split_tables(tables)],
             'params': params,
