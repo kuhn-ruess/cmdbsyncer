@@ -777,6 +777,13 @@ def _register_web_layer():  # pylint: disable=too-many-locals,too-many-statement
                                    category="Objects",
                                    menu_icon_type='fa',
                                    menu_icon_value='fa-stethoscope'))
+    from application.models.data_quality_check import DataQualityCheck
+    from application.views.data_quality_check import DataQualityCheckView
+    admin.add_view(DataQualityCheckView(DataQualityCheck, name="Data Quality Checks",
+                                        endpoint="data_quality_checks",
+                                        category="Objects",
+                                        menu_icon_type='fa',
+                                        menu_icon_value='fa-check-square-o'))
     #.
     #   .-- Global
     # Registered before the first real Modules view so "Overview" ends up at

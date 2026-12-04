@@ -78,6 +78,7 @@ rules = {
     'vmware_rewrite_attributes': ('application.plugins.vmware.models', 'VMwareRewriteAttributes'),
     'syncer_rule_automation': ('application.plugins.rules.models', 'SyncerRuleAutomation'),
     'cron_groups': ('application.models.cron', 'CronGroup'),
+    'data_quality_checks': ('application.models.data_quality_check', 'DataQualityCheck'),
 }
 
 

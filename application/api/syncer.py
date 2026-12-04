@@ -168,6 +168,31 @@ EDA_RESPONSE = API.model('eda_response', {
     'result': fields.Nested(EDA_SUMMARY),
 })
 
+DATA_QUALITY_CHECK = API.model('data_quality_check', {
+    'name': fields.String(),
+    'search': fields.String(description='Host search selecting the hosts'),
+    'scope': fields.String(example='hosts', description='hosts, objects or all'),
+    'kind': fields.String(example='count',
+                          description='count (hosts) or entries (sum of the '
+                                      'entries of an attribute)'),
+    'attribute': fields.String(description='Attribute of an entries check'),
+    'value': fields.Integer(description='Value of the last run, null on error'),
+    'minimum': fields.Integer(),
+    'maximum': fields.Integer(),
+    'max_change_percent': fields.Float(),
+    'last_good_value': fields.Integer(description='Base of the change limit'),
+    'state': fields.String(example='ok',
+                           description='ok, failed, error, or null before the '
+                                       'first run'),
+    'message': fields.String(),
+    'last_run': fields.String(example='2026-12-04 06:00:00',
+                              description='UTC time of the last run'),
+})
+
+DATA_QUALITY_RESPONSE = API.model('data_quality_response', {
+    'result': fields.List(fields.Nested(DATA_QUALITY_CHECK)),
+})
+
 ERROR = API.model('error', {
     'error': fields.String(description='Human-readable error message'),
 })
@@ -530,3 +555,56 @@ class SyncerEdaApi(Resource):
                 min_sends=min_sends, limit=limit,
                 hostname_filter=_eda_hostname_filter()),
         }, 200
+
+
+@API.route('/data_quality')
+class SyncerDataQualityApi(Resource):
+    """Data Quality Checks with the result of the last gate run."""
+
+    @API.doc(security=['basicAuth', 'apiToken'], params={
+        'refresh': 'Set to 1 to compute the values now. Nothing is '
+                   'stored and the gate is not affected.',
+    })
+    @API.response(200, 'The enabled checks.', DATA_QUALITY_RESPONSE)
+    @API.response(401, 'Authentication failed', ERROR)
+    @API.response(403, 'Not for users limited to accounts or templates', ERROR)
+    @require_token
+    def get(self):
+        """Return every enabled Data Quality Check with its value and state.
+
+        Without ``refresh`` the values are those of the last run of the
+        Data Quality Gate (cron task or ``data_quality gate``).
+        """
+        # pylint: disable=import-outside-toplevel
+        from application.models.data_quality_check import DataQualityCheck
+        from application.helpers.data_quality_checks import run_check
+        # The checks count all hosts, a restricted user may not see that.
+        if api_scope_active():
+            return {'error': 'Not available for users limited to accounts '
+                             'or templates'}, 403
+        refresh = request.args.get('refresh') in ('1', 'true', 'yes')
+        result = []
+        for check in DataQualityCheck.objects(enabled=True).order_by('name'):
+            if refresh:
+                state, value, message = run_check(check, save=False)
+                last_run = datetime.utcnow()
+            else:
+                state, value, message = (check.last_state, check.last_value,
+                                         check.last_message)
+                last_run = check.last_run
+            result.append({
+                'name': check.name,
+                'search': check.search or '',
+                'scope': check.scope,
+                'kind': check.kind,
+                'attribute': check.attribute or '',
+                'value': value,
+                'minimum': check.minimum,
+                'maximum': check.maximum,
+                'max_change_percent': check.max_change_percent,
+                'last_good_value': check.last_good_value,
+                'state': state,
+                'message': message,
+                'last_run': last_run.strftime('%Y-%m-%d %H:%M:%S') if last_run else None,
+            })
+        return {'result': result}, 200
