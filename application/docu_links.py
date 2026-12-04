@@ -27,6 +27,7 @@ docu_links = {
     'rule_import_export': 'https://docs.cmdbsyncer.de/basics/rule_import_export/',
     'attribute_values': 'https://docs.cmdbsyncer.de/basics/attribute_values/',
     'data_quality_checks': 'https://docs.cmdbsyncer.de/basics/data_quality_checks/',
+    'data_cleanup': 'https://docs.cmdbsyncer.de/basics/data_cleanup/',
 
     # Enterprise features — referenced from cmdbsyncer_enterprise views.
     'ent_overview': 'https://docs.cmdbsyncer.de/enterprise/',

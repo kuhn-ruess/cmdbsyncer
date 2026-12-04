@@ -55,6 +55,38 @@ _TEMPLATE_MODES = {
 }
 
 
+_CLEANUPS = ('lowercase', 'empty_labels', 'template_labels', 'attribute')
+_CLEANUP_LIST_LIMIT = 500
+
+
+def _run_cleanup(op, params, apply):
+    """Plan or apply one cleanup of the Cleanup tab."""
+    # pylint: disable=import-outside-toplevel
+    from application.helpers import host_maintenance as hm
+    if op == 'lowercase':
+        return hm.lowercase_all_hostnames(apply=apply)
+    if op == 'empty_labels':
+        return {'hosts': hm.remove_empty_labels(apply=apply)}
+    if op == 'template_labels':
+        return {'hosts': hm.remove_template_labels(apply=apply)}
+    return {'hosts': hm.remove_attribute(params['field'], params['name'],
+                                         params['mode'], apply=apply)}
+
+
+def _cleanup_summary(op, result, applied):
+    """One line about what a cleanup does or did."""
+    if op == 'lowercase':
+        verb = 'Renamed' if applied else 'Would rename'
+        text = f"{verb} {len(result['renamed'])} host(s)"
+        if result['collisions']:
+            text += (f", {len(result['collisions'])} skipped: the lowercase name "
+                     "already exists, merge by hand")
+        return text
+    verb = 'Removed' if applied else 'Would remove'
+    count = sum(len(entry['keys']) for entry in result['hosts'])
+    return f"{verb} {count} attribute(s) on {len(result['hosts'])} host(s)"
+
+
 def _normalize_hostname(name):
     """Strip known noise from a hostname so probable duplicates collide."""
     if not name:
@@ -340,23 +372,12 @@ class DataQualityView(BaseView):
             archive_list_url = url_for('archive.index_view')
         except Exception:  # pylint: disable=broad-except
             archive_list_url = None
-        # How many hosts still carry uppercase letters — shown next to the
-        # "Lowercase all hostnames" button as a preview of what it would do.
-        # Archived hosts are counted separately: they are renamed as well,
-        # and an archived name is the usual reason a rename collides.
-        uppercase_hosts = Host.objects(
-            object_type__ne='template', hostname__regex=r'[A-Z]')
-        uppercase_count = uppercase_hosts.count()
-        uppercase_archived = uppercase_hosts.filter(
-            deleted_at__exists=True).count()
         return self.render(
             'admin/data_quality.html',
             now=now,
             host_list_url=url_for('host.index_view'),
             account_edit_url=account_edit_url,
             archive_list_url=archive_list_url,
-            uppercase_count=uppercase_count,
-            uppercase_archived=uppercase_archived,
             lifecycle_filter_idx=idx.get('Lifecycle State'),
             account_filter_idx=idx.get('Account'),
             hostname_filter_idx=idx.get('Hostname'),
@@ -397,54 +418,58 @@ class DataQualityView(BaseView):
             docu_link=docu_links['attribute_values'],
         )
 
-    @expose('/lowercase_hostnames_preview')
-    def lowercase_hostnames_preview(self):
+    @expose('/cleanup', methods=['GET', 'POST'])
+    def cleanup(self):
         """
-        Fragment listing the hosts "Lowercase all hostnames" would touch:
-        what each name becomes, which entries are archived and which ones
-        collide with an existing name. Loaded on demand into the modal —
-        planning walks every hostname, too slow to do on each dashboard
-        render.
+        Clean the host data: lowercase hostnames, remove empty labels, labels
+        a template provides anyway, or an attribute. GET with ``op`` shows the
+        affected hosts, the confirmed POST writes. Writing needs the Hosts right.
         """
-        if not app.config.get('CMDB_MODE'):
+        op = request.values.get('op', '')
+        params = {
+            'field': request.values.get('field', 'labels'),
+            'name': request.values.get('name', '').strip(),
+            'mode': request.values.get('mode', 'exact'),
+        }
+        if op and op not in _CLEANUPS:
             abort(404)
-        # pylint: disable=import-outside-toplevel
-        from application.helpers.host_maintenance import lowercase_all_hostnames
-        result = lowercase_all_hostnames(apply=False)
+        if op == 'template_labels' and not app.config.get('CMDB_MODE'):
+            abort(404)
+        if request.method == 'POST':
+            if not current_user.has_right('host'):
+                flash('You need the Hosts right to clean host data.', 'error')
+                return redirect(url_for('.cleanup'))
+            try:
+                result = _run_cleanup(op, params, apply=True)
+            except ValueError as error:
+                flash(str(error), 'error')
+                return redirect(url_for('.cleanup'))
+            flash(_cleanup_summary(op, result, applied=True),
+                  'warning' if result.get('collisions') else 'success')
+            return redirect(url_for('.cleanup'))
+        result = None
+        if op:
+            try:
+                result = _run_cleanup(op, params, apply=False)
+            except ValueError as error:
+                flash(str(error), 'error')
+                op = ''
+        uppercase_hosts = Host.objects(object_type__ne='template', hostname__regex=r'[A-Z]')
         try:
             archive_list_url = url_for('archive.index_view')
         except Exception:  # pylint: disable=broad-except
             archive_list_url = None
         return self.render(
-            'admin/data_quality_lowercase_preview.html',
-            renamed=result['renamed'],
-            collisions=result['collisions'],
-            archived=result['archived'],
+            'admin/data_quality_cleanup.html',
+            op=op, params=params, result=result,
+            summary=_cleanup_summary(op, result, applied=False) if result else '',
+            uppercase_count=uppercase_hosts.count(),
+            list_limit=_CLEANUP_LIST_LIMIT,
             host_list_url=url_for('host.index_view'),
             archive_list_url=archive_list_url,
+            cmdb_mode=app.config.get('CMDB_MODE'),
+            docu_link=docu_links['data_cleanup'],
         )
-
-    @expose('/lowercase_hostnames', methods=['POST'])
-    def lowercase_hostnames(self):
-        """
-        Normalise every stored hostname to lowercase. Write action, so it
-        needs the Hosts right on top of viewing the dashboard.
-        """
-        if not app.config.get('CMDB_MODE'):
-            abort(404)
-        if not current_user.has_right('host'):
-            flash('You need the Hosts right to change hostnames.', 'error')
-            return redirect(url_for('.index'))
-        # pylint: disable=import-outside-toplevel
-        from application.helpers.host_maintenance import lowercase_all_hostnames
-        result = lowercase_all_hostnames(apply=True)
-        msg = f"Lowercased {len(result['renamed'])} hostname(s)."
-        if result['collisions']:
-            msg += (f" Skipped {len(result['collisions'])} host(s) whose "
-                    "lowercase name already exists (including archived hosts) — "
-                    "see “Possible duplicate hostnames” below and merge by hand.")
-        flash(msg, 'warning' if result['collisions'] else 'success')
-        return redirect(url_for('.index'))
 
     @expose('/host_templates', methods=['GET', 'POST'])
     def host_templates(self):

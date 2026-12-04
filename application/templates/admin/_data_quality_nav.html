@@ -1,0 +1,27 @@
+{# Title and tabs shared by every Data Quality page. `active` names the
+   current tab, `intro` is one sentence about it, `docu` its docs link. #}
+{% macro dq_nav(active, intro='', docu='') -%}
+{% set cmdb_mode = config.get('CMDB_MODE') %}
+{% set tabs = [] %}
+{% if cmdb_mode %}{% set _ = tabs.append(('overview', 'Overview', 'fa-stethoscope', url_for('data_quality.index'))) %}{% endif %}
+{% set _ = tabs.append(('attributes', 'Attribute Values', 'fa-list-ul', url_for('data_quality.attributes'))) %}
+{% set _ = tabs.append(('checks', 'Checks', 'fa-check-square-o', url_for('data_quality_checks.index_view'))) %}
+{% set _ = tabs.append(('cleanup', 'Cleanup', 'fa-eraser', url_for('data_quality.cleanup'))) %}
+{% if cmdb_mode %}{% set _ = tabs.append(('templates', 'Assign Templates', 'fa-tags', url_for('data_quality.host_templates'))) %}{% endif %}
+<h1 style="margin-bottom: 0.75rem;"><i class="fa fa-stethoscope"></i> Data Quality</h1>
+<ul class="nav nav-tabs" style="margin-bottom: 0.75rem;">
+  {% for key, label, icon, url in tabs %}
+  <li class="nav-item">
+    <a class="nav-link{% if key == active %} active{% endif %}" href="{{ url }}">
+      <i class="fa {{ icon }}"></i> {{ label }}</a>
+  </li>
+  {% endfor %}
+</ul>
+{% if intro or docu %}
+<p class="text-muted" style="margin-bottom: 1rem;">
+  {{ intro }}
+  {% if docu %}<a href="{{ docu }}" target="_blank" class="badge badge-light">
+    <i class="fa fa-info-circle"></i> Documentation</a>{% endif %}
+</p>
+{% endif %}
+{%- endmacro %}

@@ -100,3 +100,102 @@ def lowercase_all_hostnames(apply=False):
                         if entry['archived']),
         'applied': apply,
     }
+
+
+def _label_is_empty(value):
+    """A label without a usable value: None, blank text or an empty container."""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip() == ''
+    if isinstance(value, (dict, list, tuple, set)):
+        return len(value) == 0
+    return False
+
+
+def _first_template_value(templates, key):
+    """(found, value) of the first assigned template that provides ``key``."""
+    for template in templates:
+        labels = template.labels or {}
+        if key in labels:
+            return True, labels[key]
+    return False, None
+
+
+def _redundant_template_labels(host):
+    """
+    Host labels an assigned template provides with the same plain value.
+    A Jinja value may render differently, so it never counts as the same.
+    """
+    templates = list(host.cmdb_templates or [])
+    keys = []
+    for key, value in (host.labels or {}).items():
+        found, tmpl_value = _first_template_value(templates, key)
+        if not found or (isinstance(tmpl_value, str) and '{{' in tmpl_value):
+            continue
+        if tmpl_value == value:
+            keys.append(key)
+    return keys
+
+
+def _matches(key, name, mode):
+    """Exact name or prefix, upper and lower case ignored."""
+    key, name = key.lower(), name.lower()
+    return key.startswith(name) if mode == 'prefix' else key == name
+
+
+def _remove_keys(field, plan, apply):
+    """
+    Drop the planned keys of ``field`` (labels or inventory). They feed the
+    attribute cache, so that goes as well.
+    """
+    if apply:
+        for host, keys in plan:
+            kept = {key: value for key, value in (getattr(host, field) or {}).items()
+                    if key not in keys}
+            host.update(**{f'set__{field}': kept, 'set__cache': {}})
+    return [{'hostname': host.hostname, 'keys': keys,
+             'archived': host.deleted_at is not None} for host, keys in plan]
+
+
+def remove_empty_labels(apply=False):
+    """
+    Labels with an empty value on any host but templates. Plans only unless
+    ``apply``; returns one entry per host with the keys removed.
+    """
+    plan = []
+    for host in Host.objects(object_type__ne='template'):
+        keys = [key for key, value in (host.labels or {}).items()
+                if _label_is_empty(value)]
+        if keys:
+            plan.append((host, keys))
+    return _remove_keys('labels', plan, apply)
+
+
+def remove_template_labels(apply=False):
+    """
+    Host labels that an assigned CMDB template provides with the same value,
+    so removing them changes no attribute. Plans only unless ``apply``.
+    """
+    plan = []
+    for host in Host.objects(object_type__ne='template', cmdb_templates__ne=[]):
+        keys = _redundant_template_labels(host)
+        if keys:
+            plan.append((host, keys))
+    return _remove_keys('labels', plan, apply)
+
+
+def remove_attribute(field, name, mode='exact', apply=False):
+    """
+    Remove a label or inventory attribute (``field`` labels or inventory)
+    from every host but templates, by exact name or by prefix. Plans only
+    unless ``apply``.
+    """
+    if field not in ('labels', 'inventory') or not name:
+        raise ValueError("Pick labels or inventory and give a name")
+    plan = []
+    for host in Host.objects(object_type__ne='template'):
+        keys = [key for key in (getattr(host, field) or {}) if _matches(key, name, mode)]
+        if keys:
+            plan.append((host, keys))
+    return _remove_keys(field, plan, apply)

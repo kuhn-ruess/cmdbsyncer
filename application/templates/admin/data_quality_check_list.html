@@ -1,0 +1,13 @@
+{% extends 'admin/model/list.html' %}
+{% import 'admin/_data_quality_nav.html' as dq with context %}
+
+{% block body %}
+<div class="container-fluid" style="margin-top: 1rem; padding: 0;">
+{{ dq.dq_nav('checks', 'Checks count hosts and stop the export when a number is outside its limits. They run in the cron task Syncer: Data Quality Gate.', admin_view.docu_link) }}
+{% if admin_view.can_create %}
+<p><a class="btn btn-primary btn-sm" href="{{ get_url('.create_view', url=return_url) }}">
+  <i class="fa fa-plus"></i> New check</a></p>
+{% endif %}
+</div>
+{{ super() }}
+{% endblock %}

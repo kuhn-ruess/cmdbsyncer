@@ -1,4 +1,5 @@
 {% extends 'admin/master.html' %}
+{% import 'admin/_data_quality_nav.html' as dq with context %}
 
 {% macro host_list(title, names, badge) -%}
     {% if names %}
@@ -14,15 +15,7 @@
 {% block body %}
 {% set assign = form.mode == 'assign' %}
 <div class="container-fluid" style="margin-top: 1rem;">
-    <h1 style="margin-bottom: 0.25rem;">
-        <i class="fa fa-stethoscope"></i> Templates by host list
-    </h1>
-    <p class="text-muted" style="margin-bottom: 1rem;">
-        Paste hostnames and pick a CMDB template to assign to these hosts or to
-        remove from them. Other templates of a host stay. You see the affected
-        hosts before anything is changed.
-        <a href="{{ url_for('.index') }}"><i class="fa fa-arrow-left"></i> Data Quality</a>
-    </p>
+    {{ dq.dq_nav('templates', 'Assign a CMDB template to pasted hostnames or remove it from them. Other templates of a host stay, the affected hosts are shown before anything changes.') }}
 
     <form method="POST" action="{{ url_for('.host_templates') }}" class="app-card"
           style="padding: 1rem; margin-bottom: 1rem;">

@@ -43,6 +43,9 @@ class DataQualityCheckView(DefaultModelView):
     """
     Data Quality Checks, evaluated by the Data Quality Gate
     """
+    list_template = 'admin/data_quality_check_list.html'
+    docu_link = docu_links['data_quality_checks']
+
     column_extra_row_actions = [
         EndpointLinkRowAction("fa fa-play", ".test_view", title="Check now (not stored)"),
         *DefaultModelView.column_extra_row_actions,
@@ -146,6 +149,10 @@ class DataQualityCheckView(DefaultModelView):
         category = {'ok': 'success', 'failed': 'danger'}.get(state, 'warning')
         flash(f"{check.name}: {state}, {message}", category)
         return redirect(url_for('.index_view'))
+
+    def is_visible(self):
+        """Reached through the tabs of Data Quality, not a menu entry of its own."""
+        return False
 
     def is_accessible(self):
         """ Overwrite """

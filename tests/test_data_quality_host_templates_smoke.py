@@ -1,5 +1,5 @@
 """
-Smoke test: Data Quality, Templates by host list assigns a template to the
+Smoke test: Data Quality, Assign Templates gives a template to the
 pasted hosts or removes it from them, after a preview that changes nothing.
 """
 import unittest
@@ -32,7 +32,7 @@ def names(hostname):
 client.post('/login', data={'login_email': 'smoke@example.com',
                             'password': 'smoke-password', 'otp': '',
                             'login_submit': 'Login', 'csrf_token': csrf('/login')})
-if 'Templates by host list' not in check('/admin/data_quality/', 200).get_data(as_text=True):
+if 'Assign Templates' not in check('/admin/data_quality/', 200).get_data(as_text=True):
     fail('link on the dashboard missing')
 url = '/admin/data_quality/host_templates'
 # Copied from a chat: a zero-width space, a no-break space and a word

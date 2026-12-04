@@ -1,0 +1,99 @@
+{% extends 'admin/master.html' %}
+{% import 'admin/_data_quality_nav.html' as dq with context %}
+
+{% macro card(key, title, text) -%}
+<div class="app-card" style="padding: 0.75rem 1rem; margin-bottom: 0.75rem;">
+  <div style="display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
+    <div>
+      <strong>{{ title }}</strong>
+      <div class="text-muted" style="font-size: 0.9em;">{{ text }}</div>
+    </div>
+    {{ caller() }}
+  </div>
+</div>
+{%- endmacro %}
+
+{% block body %}
+<div class="container-fluid" style="margin-top: 1rem;">
+  {{ dq.dq_nav('cleanup', 'Clean the data of the hosts. Every action first shows the affected hosts and changes nothing until you confirm. Templates are never changed. An import that still delivers a removed attribute brings it back.', docu_link) }}
+
+  {% call card('lowercase', 'Lowercase hostnames', uppercase_count ~ ' host(s) have uppercase letters in their name, archived ones included.') %}
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('.cleanup', op='lowercase') }}#result">
+      <i class="fa fa-list"></i> Show affected hosts</a>
+  {% endcall %}
+
+  {% call card('empty_labels', 'Remove empty labels', 'Labels without a value: empty text, nothing, an empty list.') %}
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('.cleanup', op='empty_labels') }}#result">
+      <i class="fa fa-list"></i> Show affected hosts</a>
+  {% endcall %}
+
+  {% if cmdb_mode %}
+  {% call card('template_labels', 'Remove labels the template provides', 'Host labels an assigned CMDB template has with the same value. The attributes of the host stay the same.') %}
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('.cleanup', op='template_labels') }}#result">
+      <i class="fa fa-list"></i> Show affected hosts</a>
+  {% endcall %}
+  {% endif %}
+
+  {% call card('attribute', 'Remove an attribute', 'A label or inventory attribute on every host, by its exact name or all names starting with it.') %}
+    <form method="GET" action="{{ url_for('.cleanup') }}#result" class="form-inline" style="gap: 0.5rem;">
+      <input type="hidden" name="op" value="attribute">
+      <select class="form-control form-control-sm" name="field" aria-label="Attributes">
+        <option value="labels" {% if params.field == 'labels' %}selected{% endif %}>Labels</option>
+        <option value="inventory" {% if params.field == 'inventory' %}selected{% endif %}>Inventory</option>
+      </select>
+      <select class="form-control form-control-sm" name="mode" aria-label="Match">
+        <option value="exact" {% if params.mode == 'exact' %}selected{% endif %}>is exactly</option>
+        <option value="prefix" {% if params.mode == 'prefix' %}selected{% endif %}>starts with</option>
+      </select>
+      <input class="form-control form-control-sm" type="text" name="name" required
+             value="{{ params.name if op == 'attribute' else '' }}" placeholder="name" aria-label="Name">
+      <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="fa fa-list"></i> Show affected hosts</button>
+    </form>
+  {% endcall %}
+
+  {% if result %}
+  <div id="result" class="app-card" style="padding: 0.75rem 1rem; margin-top: 1.25rem;">
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.5rem;">
+      <strong>{{ summary }}</strong>
+      {% set changes = result.renamed if op == 'lowercase' else result.hosts %}
+      {% if changes and current_user.has_right('host') %}
+      <form method="POST" action="{{ url_for('.cleanup') }}" onsubmit="return confirm('{{ summary }}. Continue?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+        <input type="hidden" name="op" value="{{ op }}">
+        <input type="hidden" name="field" value="{{ params.field }}">
+        <input type="hidden" name="name" value="{{ params.name }}">
+        <input type="hidden" name="mode" value="{{ params.mode }}">
+        <button type="submit" class="btn btn-danger btn-sm"><i class="fa fa-check"></i> Apply</button>
+      </form>
+      {% elif changes %}
+      <span class="text-muted">Applying needs the Hosts right.</span>
+      {% endif %}
+    </div>
+    {% if op == 'lowercase' %}
+      {% with renamed=result.renamed, collisions=result.collisions, archived=result.archived %}
+        {% include 'admin/data_quality_lowercase_preview.html' %}
+      {% endwith %}
+    {% elif not result.hosts %}
+      <p class="text-muted" style="margin: 0;">Nothing to do.</p>
+    {% else %}
+      <div class="table-responsive" style="max-height: 50vh; overflow-y: auto;">
+      <table class="table table-sm">
+        <thead><tr><th>Host</th><th>Removed</th></tr></thead>
+        <tbody>
+        {% for entry in result.hosts[:list_limit] %}
+          <tr>
+            <td>{{ entry.hostname }}{% if entry.archived %} <span class="badge badge-secondary">archived</span>{% endif %}</td>
+            <td>{% for key in entry['keys'] %}<code>{{ key }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% if result.hosts|length > list_limit %}
+      <p class="text-muted" style="margin: 0;">First {{ list_limit }} of {{ result.hosts|length }} hosts shown.</p>
+      {% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
