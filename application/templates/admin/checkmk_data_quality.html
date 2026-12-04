@@ -367,15 +367,16 @@
                     <div class="form-check">
                         <input class="form-check-input dq-missing" type="checkbox"
                                name="missing_hosts" id="miss-{{ loop.index }}"
-                               value="{{ row.hostname }}" checked>
+                               value="{{ row.hostname }}">
                         <label class="form-check-label" for="miss-{{ loop.index }}">
                             <code>{{ row.hostname }}</code>
                         </label>
                     </div>
                     {% endfor %}
                 </div>
-                <button type="submit" class="btn btn-primary">
-                    <i class="fa fa-plus"></i> Create selected hosts
+                <button type="submit" class="btn btn-primary dq-submit"
+                        data-target=".dq-missing" disabled>
+                    <i class="fa fa-plus"></i> Create <span class="dq-count">0</span> selected host(s)
                 </button>
             </form>
         </div>
@@ -396,7 +397,7 @@
                 These hosts are already in the CMDB. The chosen template is
                 added to the templates they carry — nothing is replaced or
                 removed, and hosts that already have it stay untouched. Only
-                the hosts without a template are preselected.
+                the hosts you tick get the template.
             </p>
             <form method="POST" action="{{ url_for('.assign_template') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
@@ -419,8 +420,7 @@
                     <div class="form-check">
                         <input class="form-check-input dq-existing" type="checkbox"
                                name="existing_hosts" id="exist-{{ loop.index }}"
-                               value="{{ row.cmdb_name }}"
-                               {% if not row.cmdb_templates %}checked{% endif %}>
+                               value="{{ row.cmdb_name }}">
                         <label class="form-check-label" for="exist-{{ loop.index }}">
                             <code>{{ row.cmdb_name }}</code>
                             {% for tpl in row.cmdb_templates %}
@@ -430,8 +430,9 @@
                     </div>
                     {% endfor %}
                 </div>
-                <button type="submit" class="btn btn-primary">
-                    <i class="fa fa-tags"></i> Assign template
+                <button type="submit" class="btn btn-primary dq-submit"
+                        data-target=".dq-existing" disabled>
+                    <i class="fa fa-tags"></i> Assign template to <span class="dq-count">0</span> selected host(s)
                 </button>
             </form>
         </div>
@@ -553,8 +554,26 @@
                         Array.prototype.forEach.call(boxes, function (b) {
                             b.checked = !anyChecked;
                         });
+                        updateCounts();
                     });
                 });
+
+            // Nothing is preselected: the submit buttons name how many
+            // hosts are ticked and stay disabled while none is.
+            function updateCounts() {
+                document.querySelectorAll('.dq-submit').forEach(function (button) {
+                    var count = document.querySelectorAll(
+                        button.getAttribute('data-target') + ':checked').length;
+                    button.querySelector('.dq-count').textContent = count;
+                    button.disabled = count === 0;
+                });
+            }
+            document.addEventListener('change', function (event) {
+                if (event.target.matches('.dq-missing, .dq-existing')) {
+                    updateCounts();
+                }
+            });
+            updateCounts();
         })();
     </script>
     {% endif %}
