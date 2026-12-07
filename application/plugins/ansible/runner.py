@@ -739,22 +739,31 @@ def mark_orphaned_runs(**filters) -> int:
     return marked
 
 
+def _read_lines(stream, captured):
+    """Append every line of `stream` to `captured` until it ends"""
+    for line in stream:
+        captured.append(line)
+
+
 def _stream_output(proc, stats) -> str:
     """
-    Read the process output line by line and persist it into `stats.log`
-    at a throttled cadence, so the auto-refreshing run detail page shows
-    progress while the run is still 'running' instead of an empty log
-    until it finishes. Returns the full captured log.
+    Read the process output and persist it into `stats.log` every 1.5
+    seconds, so the auto-refreshing run detail page shows progress while
+    the run is still 'running'. A separate thread reads, so the lines
+    before a long silent task (omd update) are saved too, not only when
+    the next line comes. Returns the full captured log.
     """
     captured = []
-    last_flush = time.monotonic()
-    for line in proc.stdout:
-        captured.append(line)
-        now = time.monotonic()
-        if now - last_flush >= 1.5:
-            stats.log = ''.join(captured)
+    reader = threading.Thread(target=_read_lines, args=(proc.stdout, captured),
+                              daemon=True)
+    reader.start()
+    saved = 0
+    while reader.is_alive():
+        reader.join(1.5)
+        if len(captured) != saved:
+            saved = len(captured)
+            stats.log = ''.join(captured[:saved])
             stats.save()
-            last_flush = now
     proc.wait()
     return ''.join(captured)
 
