@@ -861,27 +861,7 @@ class Plugin():
                     if 'ignore_host' in db_host.cache[cache]['attributes']['filtered']:
                         return False
                     return db_host.cache[cache]['attributes']
-        attributes = {}
-        # The account which imported the host is a field of the host document,
-        # not a label, so rules had no way to match on it. Seed it as an
-        # attribute before any rule runs, so custom attribute, rewrite, filter
-        # and action/export rules can all condition on the host's origin.
-        attributes['SOURCE_ACCOUNT'], labels = self._host_source(db_host)
-        attributes.update(labels.items())
-        attributes.update(db_host.inventory.items())
-        # syncer_last_seen / syncer_last_sync used to reach a rule only as the
-        # copy set_account() writes into the inventory on import. A host the
-        # import never reached that far on — one that is only inventorized, or
-        # whose import was skipped because another account owns it — carried no
-        # value at all, so a rule asking "when was this host last seen" got
-        # nothing while the host page showed a date; and every other host's
-        # copy was one run behind. Both timestamps are fields of the host
-        # document, so serve them from there: a rule now sees what the host
-        # page shows.
-        if db_host.last_import_seen:
-            attributes['syncer_last_seen'] = db_host.last_import_seen
-        if db_host.last_import_sync:
-            attributes['syncer_last_sync'] = db_host.last_import_sync
+        attributes = self._seed_attributes(db_host)
         self._apply_template_attributes(
             db_host, attributes, None if template is None else [template])
 
@@ -946,6 +926,27 @@ class Plugin():
         if shadow_view_active():
             return db_host.shadow_account_name or '', db_host.shadow_labels
         return db_host.source_account_name or '', db_host.labels
+
+    def _seed_attributes(self, db_host):
+        """
+        The attributes the rules start from. The source account, the
+        last import timestamps and the templates are fields of the host
+        document, not labels; seeded here, every rule can match on them
+        and sees what the host page shows. A host without templates has
+        no CMDB_TEMPLATES.
+        """
+        attributes = {}
+        attributes['SOURCE_ACCOUNT'], labels = self._host_source(db_host)
+        attributes.update(labels.items())
+        attributes.update(db_host.inventory.items())
+        if db_host.last_import_seen:
+            attributes['syncer_last_seen'] = db_host.last_import_seen
+        if db_host.last_import_sync:
+            attributes['syncer_last_sync'] = db_host.last_import_sync
+        template_names = [tmpl.hostname for tmpl in self.host_templates(db_host)]
+        if template_names:
+            attributes['CMDB_TEMPLATES'] = ','.join(template_names)
+        return attributes
 
     def _attributes_depend_on_time(self):
         """

@@ -108,6 +108,13 @@ class TestMergedTemplateAttributes(unittest.TestCase):
 
         self.assertEqual(result['group'], 'DB')
 
+    def test_template_names_are_an_attribute(self):
+        with_templates = _host({}, [_template('windows', {}),
+                                    _template('db', {}, priority=10)])
+
+        self.assertEqual(self._attributes(with_templates)['CMDB_TEMPLATES'], 'db,windows')
+        self.assertNotIn('CMDB_TEMPLATES', self._attributes(_host({}, [])))
+
     def test_merged_attribute_alone_behaves_like_a_normal_value(self):
         host = _host({}, [_template('base', {'ops': 'a'})])
 
