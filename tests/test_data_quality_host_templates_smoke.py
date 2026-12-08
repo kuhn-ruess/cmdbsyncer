@@ -73,6 +73,17 @@ check(url, 302, method='post', data={
     'csrf_token': csrf(url), 'untemplated': '1', 'hostname': ['srv05'],
     'template_id': [str(tpl_a.id), str(tpl_b.id)]})
 eq((names('srv05'), names('srv06')), (['tpl_a', 'tpl_b'], []), 'templates for ticked hosts')
+
+# Pasted CSV: only the hostname column counts, names lowercased like the import
+app.config['LOWERCASE_HOSTNAMES'] = True
+make('srv07')
+make('srv08')
+csv_paste = 'hostname;area;contact\\nSRV07;srv08,area-b;ops\\nSrv06;area-a;db'
+check(url, 302, method='post', data={
+    'hostnames': csv_paste, 'template_id': str(tpl_b.id), 'mode': 'assign',
+    'apply': '1', 'csrf_token': csrf(url)})
+eq((names('srv06'), names('srv07'), names('srv08')), (['tpl_b'], ['tpl_b'], []),
+   'templates from pasted CSV')
 print('HOST_TEMPLATES_OK')
 '''
 

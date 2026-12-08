@@ -536,6 +536,8 @@ class DataQualityView(BaseView):
             return self._assign_untemplated(templates)
         if request.method == 'POST':
             names = split_pasted_hostnames(form['hostnames'])
+            if app.config.get('LOWERCASE_HOSTNAMES'):
+                names = list(dict.fromkeys(name.lower() for name in names))
             template = next((tpl for tpl in templates
                              if str(tpl.id) == form['template_id']), None)
             if not names or not template:
