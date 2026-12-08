@@ -785,6 +785,110 @@
     this.classList.toggle('active', show);
   });
 
+  // Templates by column value: one template per value of the chosen
+  // column, a template with a similar name preselected. The choices go to
+  // the server as JSON in #importTemplateMap.
+  var templateChoices = {};
+  function normName(text) {
+    return (text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+  function suggestTemplate(value, templates) {
+    var key = normName(value);
+    if (key.length < 2) { return ''; }
+    var best = '', bestDiff = Infinity;
+    templates.forEach(function(tpl) {
+      var name = normName(tpl.name);
+      if (name === key) { best = tpl.id; bestDiff = -1; return; }
+      if (name.indexOf(key) !== -1 || key.indexOf(name) !== -1) {
+        var diff = Math.abs(name.length - key.length);
+        if (diff < bestDiff) { best = tpl.id; bestDiff = diff; }
+      }
+    });
+    return best;
+  }
+  function templateColumnValues(column) {
+    var raw = [];
+    var table = document.getElementById('importTable');
+    if (table && table.getAttribute('data-editable') === '1') {
+      table.querySelectorAll('.import-cell').forEach(function(cell) {
+        if (cell.getAttribute('data-col') === column) { raw.push(cell.value); }
+      });
+    } else {
+      var all = JSON.parse(document.getElementById('importTemplateColumnGroup')
+        .getAttribute('data-values') || '{}');
+      raw = all[column] || [];
+    }
+    var split = document.getElementById('importTemplateSplit').checked;
+    var seen = {};
+    raw.forEach(function(cell) {
+      (split ? String(cell).split(',') : [String(cell)]).forEach(function(part) {
+        part = part.trim();
+        if (part) { seen[part] = true; }
+      });
+    });
+    return Object.keys(seen).sort();
+  }
+  function storeTemplateMap() {
+    var column = document.getElementById('importTemplateColumn').value;
+    var map = {};
+    if (column) {
+      templateColumnValues(column).forEach(function(value) {
+        if (templateChoices[value]) { map[value] = templateChoices[value]; }
+      });
+    }
+    document.getElementById('importTemplateMap').value = JSON.stringify(map);
+  }
+  function buildTemplateMap() {
+    var select = document.getElementById('importTemplateColumn');
+    if (!select) { return; }
+    var mapTable = document.getElementById('importTemplateMapTable');
+    var body = mapTable.querySelector('tbody');
+    body.innerHTML = '';
+    var templates = Array.prototype.map.call(
+      document.querySelectorAll('#csvTemplateId option'),
+      function(opt) { return { id: opt.value, name: opt.textContent.trim() }; });
+    var values = select.value ? templateColumnValues(select.value) : [];
+    values.forEach(function(value) {
+      if (!(value in templateChoices)) {
+        templateChoices[value] = suggestTemplate(value, templates);
+      }
+      var row = document.createElement('tr');
+      var label = document.createElement('td');
+      label.textContent = value;
+      var cell = document.createElement('td');
+      var choice = document.createElement('select');
+      choice.className = 'form-control form-control-sm import-value-template';
+      choice.setAttribute('data-value', value);
+      var none = document.createElement('option');
+      none.value = '';
+      none.textContent = 'No template';
+      choice.appendChild(none);
+      templates.forEach(function(tpl) {
+        var opt = document.createElement('option');
+        opt.value = tpl.id;
+        opt.textContent = tpl.name;
+        choice.appendChild(opt);
+      });
+      choice.value = templateChoices[value];
+      cell.appendChild(choice);
+      row.appendChild(label);
+      row.appendChild(cell);
+      body.appendChild(row);
+    });
+    mapTable.classList.toggle('d-none', values.length === 0);
+    storeTemplateMap();
+  }
+  $(document).on('change', '#importTemplateColumn, #importTemplateSplit', buildTemplateMap);
+  $(document).on('change', '.import-value-template', function() {
+    templateChoices[this.getAttribute('data-value')] = this.value;
+    storeTemplateMap();
+  });
+  $(document).on('change', '#importTable .import-cell', function() {
+    if (this.getAttribute('data-col') === $('#importTemplateColumn').val()) {
+      buildTemplateMap();
+    }
+  });
+
   // Editable preview: "Add column" appends an empty column to every host.
   $(document).on('click', '#importAddColumn', function() {
     var name = (window.prompt('Name of the new column') || '').trim();

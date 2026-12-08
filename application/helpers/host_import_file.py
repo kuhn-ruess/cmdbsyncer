@@ -198,6 +198,32 @@ def rows_columns(rows):
     return columns, data_rows
 
 
+def column_values(value, split):
+    """The values of one cell: comma separated ones apart with ``split``."""
+    parts = str(value or '').split(',') if split else [str(value or '')]
+    return [part.strip() for part in parts if part.strip()]
+
+
+def set_column_templates(rows, column, split, template_map, row_key):
+    """
+    Give every row without own templates (under ``row_key``) the template
+    ids ``template_map`` names for the values of its ``column``. A row whose
+    values map to nothing keeps no entry, so it gets the default templates.
+    """
+    if not column or not template_map:
+        return
+    for row in rows:
+        if row.get(row_key):
+            continue
+        ids = []
+        for value in column_values(row.get(column), split):
+            template_id = template_map.get(value)
+            if template_id and template_id not in ids:
+                ids.append(template_id)
+        if ids:
+            row[row_key] = ids
+
+
 def suggested_secret_columns(columns, hostname_column):
     """Columns whose name looks like it holds a secret."""
     return [col for col in columns

@@ -100,6 +100,35 @@
         </small>
     </div>
 
+    <div class="form-group" id="importTemplateColumnGroup"
+         data-values='{{ all_values|tojson }}'>
+        <label for="importTemplateColumn">Templates by column value (optional)</label>
+        <select class="form-control" id="importTemplateColumn" name="template_column">
+            <option value="">None</option>
+            {% for col in columns %}
+            <option value="{{ col }}">{{ col if col else '(empty column name)' }}</option>
+            {% endfor %}
+        </select>
+        <div class="form-check mt-1">
+            <input type="checkbox" class="form-check-input" id="importTemplateSplit"
+                   name="template_split" value="1">
+            <label class="form-check-label" for="importTemplateSplit">
+                The column holds comma separated values
+            </label>
+        </div>
+        <input type="hidden" name="template_map" id="importTemplateMap" value="{}">
+        <table class="table table-sm table-bordered mt-2 d-none" id="importTemplateMapTable">
+            <thead><tr><th>Value</th><th>Template</th></tr></thead>
+            <tbody></tbody>
+        </table>
+        <small class="form-text text-muted">
+            Pick a template for every value of the column. A template with a
+            similar name is preselected. A host gets the templates of all its
+            values instead of the templates above; a host with its own
+            templates keeps them.
+        </small>
+    </div>
+
     <p class="text-muted">
         {% if editable %}
         All {{ row_count }} host(s). Edit any value, add a column or give a host

@@ -440,7 +440,7 @@ _label_history.label_history_retention_seconds = MagicMock(
 
 _host_import_file = _stub_package("application.helpers.host_import_file")
 for _name in ("is_yaml_filename", "key_value_rows", "looks_like_yaml",
-              "rows_columns", "split_secrets",
+              "rows_columns", "set_column_templates", "split_secrets",
               "store_row_secrets", "suggested_secret_columns", "yaml_rows"):
     setattr(_host_import_file, _name, MagicMock(name=f"stub.{_name}"))
 _host_secrets = _stub_package("application.views.host_secrets")

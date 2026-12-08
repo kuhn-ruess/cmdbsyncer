@@ -49,7 +49,7 @@ from application.helpers.sates import add_changes
 from application.helpers.label_history import label_history_enabled
 from application.helpers.host_import_file import (
     is_yaml_filename, key_value_rows, looks_like_yaml, rows_columns,
-    split_secrets, store_row_secrets,
+    set_column_templates, split_secrets, store_row_secrets,
     suggested_secret_columns, yaml_rows,
 )
 from application.views.host_secrets import render_host_secrets
@@ -3432,6 +3432,12 @@ Impact Chain.
             columns[0],
         )
         editable = len(data_rows) <= EDITABLE_PREVIEW_ROWS
+        # A read only preview shows only the first rows: the template per
+        # column value needs the values of all of them.
+        all_values = {} if editable else {
+            col: sorted({row[idx] for row in data_rows if idx < len(row) and row[idx]})
+            for idx, col in enumerate(columns)
+        }
         return render_template(
             'admin/host_csv_import_preview.html',
             columns=columns,
@@ -3450,6 +3456,7 @@ Impact Chain.
             template_ids=[str(tid) for tid in template_ids or []],
             take_over=request.form.get('take_over') == '1',
             return_to=return_to,
+            all_values=all_values,
         )
 
     @staticmethod
@@ -3802,6 +3809,15 @@ Impact Chain.
             return redirect(return_to)
 
         rows = self._rows_as_dicts(columns, data_rows)
+        try:
+            template_map = json.loads(request.form.get('template_map') or '{}')
+        except ValueError:
+            template_map = {}
+        if isinstance(template_map, dict):
+            set_column_templates(
+                rows, request.form.get('template_column') or '',
+                request.form.get('template_split') == '1', template_map,
+                ROW_TEMPLATE_KEY)
         self._run_bulk_host_create(
             rows, request.form.getlist('template_id'),
             hostname_key=hostname_column,
