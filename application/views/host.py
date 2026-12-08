@@ -13,7 +13,7 @@ import io
 import json
 from functools import partial
 from flask_login import current_user
-from flask import flash, request, redirect, url_for, render_template, Response
+from flask import abort, flash, request, redirect, url_for, render_template, Response
 from flask_admin.model.template import EndpointLinkRowAction, LinkRowAction
 from flask_admin.form import rules
 from flask_admin.actions import action
@@ -970,6 +970,25 @@ class _TimelineRowActionMixin:  # pylint: disable=too-few-public-methods
                 if 'timeline' not in row_action_target(action)]
 
 
+def _render_template_priority(view, _context, model, _name):
+    """The priority of a template with buttons to raise and lower it."""
+    if not view.can_edit:
+        return model.template_priority or 0
+    url = escape(url_for(f'{view.endpoint}.change_priority'))
+    token = escape(generate_csrf())
+    buttons = ''.join(
+        f'<form method="POST" action="{url}" style="display:inline;">'
+        f'<input type="hidden" name="id" value="{escape(str(model.id))}">'
+        f'<input type="hidden" name="step" value="{step}">'
+        f'<input type="hidden" name="csrf_token" value="{token}">'
+        f'<button type="submit" class="btn btn-sm btn-link p-0 px-1" title="{title}" '
+        f'aria-label="{title}">{arrow}</button></form>'
+        for step, arrow, title in (('1', '&#9650;', 'Raise priority'),
+                                   ('-1', '&#9660;', 'Lower priority')))
+    return Markup(f'<span style="white-space:nowrap;">'
+                  f'<code class="mr-1">{model.template_priority or 0}</code>{buttons}</span>')
+
+
 def release_folder_seat(host):
     """Give the Checkmk pool folder seat of a host back."""
     if host.folder:
@@ -1201,6 +1220,7 @@ class ObjectModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-ancestor
         'source_account_id',
         'cmdb_templates',
         'sync_id',
+        'template_priority',
         'cmdb_match',
         'cmdb_templates_by_condition',
         'last_import_id',
@@ -1297,7 +1317,8 @@ class ObjectModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-ancestor
 
     # Only templates are assigned by conditions, see TemplateModelView
     form_excluded_columns = ('cmdb_match', 'cmdb_condition_typ', 'cmdb_conditions',
-                             'cmdb_condition_blocks', 'cmdb_templates_by_condition')
+                             'cmdb_condition_blocks', 'cmdb_templates_by_condition',
+                             'template_priority')
     form_args = {
         "hostname": {
             "label": 'Object Name'
@@ -1632,6 +1653,7 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
     form_rules = [
         rules.HTML(CMDB_FIELDS_FORM_CSS),
         rules.Field('hostname'),
+        rules.Field('template_priority'),
         rules.FieldSet(('cmdb_fields',), "CMDB Fields"),
         rules.HTML(TEMPLATE_BLOCKS_FORM_CSS),
         rules.FieldSet(('cmdb_condition_blocks',), "Assign by Conditions"),
@@ -1641,6 +1663,13 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
                              'cmdb_condition_typ', 'cmdb_conditions')
     form_args = {
         **ObjectModelView.form_args,
+        'template_priority': {
+            'label': 'Priority',
+            'description': "When templates of a host set the same attribute, "
+                           "the one with the higher priority wins. With the same "
+                           "priority the template assigned first wins. A value "
+                           "the host has itself always wins.",
+        },
         'cmdb_condition_blocks': {
             'label': 'Condition Block',
             'description': "The template goes to every host one of the blocks "
@@ -1652,6 +1681,19 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
                            "assigned by hand.",
         },
     }
+
+    @expose('/change_priority', methods=['POST'])
+    def change_priority(self):
+        """Raise or lower the priority of a template by one."""
+        if not self.can_edit:
+            abort(403)
+        template = self.get_query().filter(id=request.form.get('id', '')).first()
+        step = request.form.get('step')
+        if template and step in ('1', '-1'):
+            template.template_priority = (template.template_priority or 0) + int(step)
+            template.save()
+            add_changes()
+        return redirect(request.referrer or url_for('.index_view'))
 
     def edit_form(self, obj=None):
         """
@@ -1713,6 +1755,7 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
     column_formatters = {
         **ObjectModelView.column_formatters,
         'cmdb_conditions': _render_template_conditions,
+        'template_priority': _render_template_priority,
     }
     column_formatters_detail = {
         **ObjectModelView.column_formatters_detail,
@@ -1721,6 +1764,7 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
     column_labels = {
         **ObjectModelView.column_labels,
         'cmdb_conditions': 'Conditions',
+        'template_priority': 'Priority',
     }
 
     _force_object_type = 'template'
@@ -1814,6 +1858,7 @@ class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-met
     column_exclude_list = [
         'source_account_id',
         'sync_id',
+        'template_priority',
         'cmdb_fields',
         'inventory',
         'log',
@@ -2009,7 +2054,8 @@ class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-met
 
     # Only templates are assigned by conditions, see TemplateModelView
     form_excluded_columns = ('cmdb_match', 'cmdb_condition_typ', 'cmdb_conditions',
-                             'cmdb_condition_blocks', 'cmdb_templates_by_condition')
+                             'cmdb_condition_blocks', 'cmdb_templates_by_condition',
+                             'template_priority')
     form_args = {
         'cmdb_templates': {
             'label': 'Assigned Templates',

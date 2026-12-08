@@ -723,6 +723,7 @@ class TestPlugin(unittest.TestCase):
         tmpl = Mock()
         tmpl.hostname = 'web-template'
         tmpl.deleted_at = None  # an archived template contributes nothing
+        tmpl.template_priority = 0
         tmpl.labels = {
             'environment': 'template-env',  # collides with host label
             'tier': 'template-tier',        # collides with host inventory
@@ -757,6 +758,7 @@ class TestPlugin(unittest.TestCase):
         tmpl = Mock()
         tmpl.hostname = 'web-template'
         tmpl.deleted_at = None  # an archived template contributes nothing
+        tmpl.template_priority = 0
         tmpl.labels = {
             'description': 'Server {{ HOSTNAME }}',
             'plain': 'no jinja here',
@@ -799,6 +801,7 @@ class TestPlugin(unittest.TestCase):
         live = Mock()
         live.hostname = 'web-template'
         live.deleted_at = None
+        live.template_priority = 0
         live.labels = {'tier': 'from-live-template'}
 
         mock_host = Mock()

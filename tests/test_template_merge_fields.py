@@ -18,11 +18,12 @@ from application.models.host_templates import merge_attribute_values
 from tests.plugin_helpers import plain_plugin
 
 
-def _template(hostname, labels):
+def _template(hostname, labels, priority=0):
     tmpl = Mock()
     tmpl.hostname = hostname
     tmpl.deleted_at = None
     tmpl.labels = labels
+    tmpl.template_priority = priority
     return tmpl
 
 
@@ -98,6 +99,14 @@ class TestMergedTemplateAttributes(unittest.TestCase):
         result = self._attributes(host, merged=('contact_groups',))
 
         self.assertEqual(result['os'], 'linux')
+
+    def test_higher_priority_template_wins(self):
+        host = _host({}, [_template('windows', {'group': 'windows'}),
+                          _template('db', {'group': 'DB'}, priority=10)])
+
+        result = self._attributes(host)
+
+        self.assertEqual(result['group'], 'DB')
 
     def test_merged_attribute_alone_behaves_like_a_normal_value(self):
         host = _host({}, [_template('base', {'ops': 'a'})])

@@ -140,6 +140,9 @@ class Host(HostLabelsMixin, db.Document):
     # Further condition sets, each matched on its own (or)
     cmdb_condition_blocks = db.ListField(
         field=db.EmbeddedDocumentField(document_type="TemplateConditionBlock"))
+    # Of two templates on a host setting the same attribute, the one with
+    # the higher priority wins (see host_templates.active_templates).
+    template_priority = db.IntField(default=0)
     # The templates of a host given by their conditions. Only these come
     # off again when the conditions stop matching, a template assigned by
     # hand stays.

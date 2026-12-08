@@ -39,6 +39,9 @@ def active_templates(host, cache=None):
     database for every single host; with the cache each template is
     loaded once.
 
+    The higher ``template_priority`` comes first and so wins an attribute
+    several templates set; equal priorities keep the assignment order.
+
     Returns:
         list: the host's non-archived templates.
     """
@@ -46,8 +49,8 @@ def active_templates(host, cache=None):
         templates = host.cmdb_templates or []
     else:
         templates = _cached_templates(host, cache)
-    return [tmpl for tmpl in templates
-            if not getattr(tmpl, 'deleted_at', None)]
+    return sorted((tmpl for tmpl in templates if not getattr(tmpl, 'deleted_at', None)),
+                  key=lambda tmpl: -(getattr(tmpl, 'template_priority', 0) or 0))
 
 
 def _cached_templates(host, cache):

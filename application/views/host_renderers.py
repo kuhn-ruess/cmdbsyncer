@@ -339,6 +339,8 @@ _LABEL_GRID_CSS = (
     'white-space:nowrap;font-family:monospace;}'
     '.cmdb-label-row .lbl-src.src-manual{background:#e8f6fd;color:#2980b9;}'
     '.cmdb-label-row .lbl-src.src-template{background:#eaf7ea;color:#1e8449;}'
+    '.cmdb-label-row.lbl-overridden{opacity:0.55;}'
+    '.cmdb-label-row.lbl-overridden .lbl-val{text-decoration:line-through;}'
     '</style>'
 )
 
@@ -470,26 +472,33 @@ def _render_labels_with_origin(_view, _context, model, _name):
     # otherwise the overview shows a value the host never exports.
     merged = _merged_label_values(model, templates) if cmdb_mode else {}
 
+    # Rows: (origin, source name, key, value, the source that wins over it)
     rows = []
     for key in sorted(merged.keys(), key=str.lower):
         value, sources = merged[key]
-        rows.append(('merged', ', '.join(sources), key, value))
+        rows.append(('merged', ', '.join(sources), key, value, None))
     own = _own_label_origin(model)
+    winner = {}
     for key in sorted(on_host.keys(), key=str.lower):
         if key not in merged:
-            rows.append((*own, key, on_host[key]))
+            rows.append((*own, key, on_host[key], None))
+            winner[key] = 'the host'
+    # The templates come in the order they win (active_templates)
     for tmpl_name, tmpl_labels in templates:
         for key in sorted(tmpl_labels.keys(), key=str.lower):
             if key not in merged:
-                rows.append(('template', tmpl_name, key, tmpl_labels[key]))
+                rows.append(('template', tmpl_name, key, tmpl_labels[key], winner.get(key)))
+                winner.setdefault(key, tmpl_name)
 
     html = [_LABEL_GRID_CSS, '<div class="cmdb-label-grid">']
-    for origin, src_name, key, value in rows:
+    for origin, src_name, key, value, beaten_by in rows:
         src_badge = _label_origin_badge(origin, src_name) if cmdb_mode else ''
         value_str = '' if value is None else str(value)
         type_name = _value_type_name(value)
+        row_attrs = (f' lbl-overridden" title="Not used, the value of {escape(beaten_by)} wins'
+                     if beaten_by else '')
         html.append(
-            '<div class="cmdb-label-row">'
+            f'<div class="cmdb-label-row{row_attrs}">'
             f'{src_badge}'
             f'<span class="lbl-key">{escape(str(key))}</span>'
             f'<span class="lbl-val" title="{escape(value_str)}">'
