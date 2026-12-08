@@ -3827,7 +3827,7 @@ class CheckmkDataQualityView(_DataQualityAccess, BaseView):
             selected_account=selected_account,
             report=report,
             templates=cmdb_template_names(self._template_scope())
-            if report else [],
+            if report or (extra or {}).get('not_in_syncer') else [],
             **(extra or {}))
 
     @staticmethod
@@ -3921,6 +3921,11 @@ class CheckmkDataQualityView(_DataQualityAccess, BaseView):
     def non_fqdn_scan(self):
         """List the account's monitored hosts that are not an FQDN (no dot)."""
         return self._account_scan('find_non_fqdn_hosts', 'non_fqdn')
+
+    @expose('/not_in_syncer_scan', methods=['POST'])
+    def not_in_syncer_scan(self):
+        """List the account's monitored hosts the Syncer has no host for."""
+        return self._account_scan('find_hosts_not_in_syncer', 'not_in_syncer')
 
     @expose('/assign_template', methods=['POST'])
     def assign_template(self):

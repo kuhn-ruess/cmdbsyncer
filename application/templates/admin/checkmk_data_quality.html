@@ -1,5 +1,31 @@
 {% extends 'admin/master.html' %}
 
+{# Template checkboxes with type-to-filter, used by both create forms. #}
+{% macro template_picker() %}
+<label>CMDB templates (optional)</label>
+<input class="form-control mb-2" type="search"
+       id="dq_template_search" autocomplete="off"
+       placeholder="type to filter the list"/>
+<div id="dq_template_choices"
+     style="max-height:160px;overflow-y:auto;">
+    {% for tpl in templates %}
+    <div class="form-check dq-template-choice">
+        <input class="form-check-input" type="checkbox"
+               name="template" id="tpl-{{ loop.index }}"
+               value="{{ tpl }}">
+        <label class="form-check-label" for="tpl-{{ loop.index }}">
+            <code>{{ tpl }}</code>
+        </label>
+    </div>
+    {% endfor %}
+</div>
+<small class="form-text text-muted">
+    Pick any number of the {{ templates | length }}
+    available template(s); the new hosts carry all of
+    them. None means no template.
+</small>
+{% endmacro %}
+
 {% block body %}
 <div class="container mt-4">
     <h3>Checkmk Data Quality Check</h3>
@@ -70,8 +96,9 @@
         <div class="card-body">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <p class="text-muted">
-                Scan a Checkmk account for hosts with uppercase letters or
-                without a fully-qualified name.
+                Scan a Checkmk account for hosts with uppercase letters,
+                without a fully-qualified name, or that the Syncer does not
+                know.
             </p>
             <div class="form-group">
                 <label for="scan_account">Checkmk account</label>
@@ -92,6 +119,10 @@
             <button type="submit" class="btn btn-outline-secondary"
                     formaction="{{ url_for('.non_fqdn_scan') }}">
                 <i class="fa fa-globe"></i> Find hosts without FQDN
+            </button>
+            <button type="submit" class="btn btn-outline-secondary"
+                    formaction="{{ url_for('.not_in_syncer_scan') }}">
+                <i class="fa fa-plus-square"></i> Find hosts not in the Syncer
             </button>
         </div>
     </form>
@@ -161,6 +192,69 @@
             {% else %}
             <p class="text-muted mb-0">
                 Every monitored host in this account has a fully-qualified name.
+            </p>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+
+    {% if not_in_syncer %}
+    {% set takeover = not_in_syncer.hosts | rejectattr('syncer_names') | list %}
+    <div class="card app-card mb-4">
+        <div class="card-header">
+            Hosts in <strong>{{ selected_account }}</strong> the Syncer does not know
+            <span class="badge badge-warning ml-1">{{ not_in_syncer.hosts | length }}</span>
+            <span class="text-muted">of {{ not_in_syncer.total }} scanned</span>
+        </div>
+        <div class="card-body">
+            {% if not_in_syncer.hosts %}
+            <p class="text-muted">
+                The selected hosts are created in the Syncer under their
+                Checkmk name (source <code>cmdb</code>). From then on the
+                Checkmk export manages them like every other host: their
+                folder, attributes and labels come from your rules. Hosts the
+                Syncer knows under another domain can't be selected, they
+                would end up twice.
+            </p>
+            <form method="POST" action="{{ url_for('.create_missing') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                <div class="form-group">
+                    {{ template_picker() }}
+                </div>
+                <div class="mb-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary dq-toggle"
+                            data-target=".dq-takeover">Toggle all</button>
+                </div>
+                <div class="mb-3" style="max-height:360px;overflow-y:auto;">
+                    {% for host in not_in_syncer.hosts %}
+                    <div class="form-check">
+                        {% if host.syncer_names %}
+                        <input class="form-check-input" type="checkbox"
+                               id="take-{{ loop.index }}" disabled>
+                        <label class="form-check-label text-muted" for="take-{{ loop.index }}">
+                            <code>{{ host.name }}</code>
+                            in the Syncer as
+                            {% for name in host.syncer_names %}<code>{{ name }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+                        </label>
+                        {% else %}
+                        <input class="form-check-input dq-takeover" type="checkbox"
+                               name="missing_hosts" id="take-{{ loop.index }}"
+                               value="{{ host.name }}">
+                        <label class="form-check-label" for="take-{{ loop.index }}">
+                            <code>{{ host.name }}</code>
+                        </label>
+                        {% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
+                <button type="submit" class="btn btn-primary dq-submit"
+                        data-target=".dq-takeover" disabled>
+                    <i class="fa fa-plus"></i> Take over <span class="dq-count">0</span> selected host(s)
+                </button>
+            </form>
+            {% else %}
+            <p class="text-muted mb-0">
+                The Syncer knows every monitored host of this account.
             </p>
             {% endif %}
         </div>
@@ -311,28 +405,7 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                 <div class="form-row">
                     <div class="form-group col-md-6">
-                        <label>CMDB templates (optional)</label>
-                        <input class="form-control mb-2" type="search"
-                               id="dq_template_search" autocomplete="off"
-                               placeholder="type to filter the list"/>
-                        <div id="dq_template_choices"
-                             style="max-height:160px;overflow-y:auto;">
-                            {% for tpl in templates %}
-                            <div class="form-check dq-template-choice">
-                                <input class="form-check-input" type="checkbox"
-                                       name="template" id="tpl-{{ loop.index }}"
-                                       value="{{ tpl }}">
-                                <label class="form-check-label" for="tpl-{{ loop.index }}">
-                                    <code>{{ tpl }}</code>
-                                </label>
-                            </div>
-                            {% endfor %}
-                        </div>
-                        <small class="form-text text-muted">
-                            Pick any number of the {{ templates | length }}
-                            available template(s); the new hosts carry all of
-                            them. None means no template.
-                        </small>
+                        {{ template_picker() }}
                     </div>
                     <div class="form-group col-md-6">
                         <label for="domain">Domain name (optional)</label>
@@ -439,27 +512,6 @@
     </div>
     {% endif %}
 
-    <script>
-        // Type-to-filter for the template checkboxes: the list is short
-        // enough to scroll, long enough that scrolling alone is tedious.
-        (function () {
-            var search = document.getElementById('dq_template_search');
-            if (!search) {
-                return;
-            }
-            search.addEventListener('input', function () {
-                var needle = search.value.trim().toLowerCase();
-                document.querySelectorAll('.dq-template-choice').forEach(
-                    function (choice) {
-                        var box = choice.querySelector('input');
-                        // A ticked template stays visible, otherwise it
-                        // would be submitted without being on screen.
-                        choice.hidden = !(box.checked || !needle
-                            || box.value.toLowerCase().indexOf(needle) !== -1);
-                    });
-            });
-        }());
-    </script>
 
     <script type="application/json" id="dq_data">{{ report.results | tojson }}</script>
     <script>
@@ -540,7 +592,33 @@
                     URL.revokeObjectURL(url);
                 });
             }
+        })();
+    </script>
+    {% endif %}
 
+    <script>
+        // Type-to-filter for the template checkboxes: the list is short
+        // enough to scroll, long enough that scrolling alone is tedious.
+        (function () {
+            var search = document.getElementById('dq_template_search');
+            if (!search) {
+                return;
+            }
+            search.addEventListener('input', function () {
+                var needle = search.value.trim().toLowerCase();
+                document.querySelectorAll('.dq-template-choice').forEach(
+                    function (choice) {
+                        var box = choice.querySelector('input');
+                        // A ticked template stays visible, otherwise it
+                        // would be submitted without being on screen.
+                        choice.hidden = !(box.checked || !needle
+                            || box.value.toLowerCase().indexOf(needle) !== -1);
+                    });
+            });
+        }());
+    </script>
+    <script>
+        (function () {
             // One handler for every "Toggle all" button; each names the
             // checkbox class it belongs to via data-target.
             Array.prototype.forEach.call(
@@ -569,13 +647,12 @@
                 });
             }
             document.addEventListener('change', function (event) {
-                if (event.target.matches('.dq-missing, .dq-existing')) {
+                if (event.target.matches('.dq-missing, .dq-existing, .dq-takeover')) {
                     updateCounts();
                 }
             });
             updateCounts();
         })();
     </script>
-    {% endif %}
 </div>
 {% endblock %}

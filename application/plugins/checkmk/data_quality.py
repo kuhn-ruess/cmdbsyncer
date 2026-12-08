@@ -372,6 +372,43 @@ def filter_non_fqdn_hostnames(names):
     return hosts
 
 
+def filter_hosts_not_in_syncer(cmk_names, syncer_names, lowercase=False):
+    """
+    Pure: the Checkmk hostnames the Syncer has no host for, each as
+    ``{'name': <Checkmk name>, 'syncer_names': [...]}``, sorted
+    case-insensitively. ``syncer_names`` lists the Syncer hosts with the
+    same short name under another domain: those are likely the same host,
+    so taking them over would create a duplicate. ``lowercase`` follows
+    LOWERCASE_HOSTNAMES, the Syncer then stores every name lowercased.
+    """
+    known = set(syncer_names)
+    short_index = _short_name_index(known)
+    hosts = []
+    for name in cmk_names:
+        if (name.lower() if lowercase else name) in known:
+            continue
+        hosts.append({'name': name,
+                      'syncer_names': short_index.get(_short_name(name), [])})
+    hosts.sort(key=lambda host: host['name'].lower())
+    return hosts
+
+
+def find_hosts_not_in_syncer(account_name):
+    """
+    Fetch every monitored host of ``account_name`` and return those the
+    Syncer has no host for (see :func:`filter_hosts_not_in_syncer`).
+    Archived hosts count as known, they can be restored instead.
+    """
+    # pylint: disable=import-outside-toplevel
+    from application import app
+    from application.models.host import Host
+    syncer_names = list(Host.objects.scalar('hostname'))
+    lowercase = app.config['LOWERCASE_HOSTNAMES']
+    return _scan_account(
+        account_name,
+        lambda names: filter_hosts_not_in_syncer(names, syncer_names, lowercase))
+
+
 def find_uppercase_hosts(account_name):
     """
     Fetch every monitored host of ``account_name`` and return those whose name

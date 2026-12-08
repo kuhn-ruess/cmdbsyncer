@@ -13,6 +13,7 @@ from application.plugins.checkmk.data_quality import (
     build_report,
     filter_uppercase_hostnames,
     filter_non_fqdn_hostnames,
+    filter_hosts_not_in_syncer,
     apply_domain,
     apply_lowercase,
     attach_cmdb_info,
@@ -127,6 +128,20 @@ class TestFilterNonFqdnHostnames(unittest.TestCase):
         self.assertEqual(
             [h['name'] for h in filter_non_fqdn_hostnames(['Zeb', 'alpha', 'Beta'])],
             ['alpha', 'Beta', 'Zeb'])
+
+
+class TestFilterHostsNotInSyncer(unittest.TestCase):
+    """Which Checkmk hosts the Syncer has no host for"""
+
+    def test_known_names_and_other_domains(self):
+        result = filter_hosts_not_in_syncer(
+            ['SRV01', 'srv02.example.com', 'srv03', 'srv04'],
+            ['srv01', 'srv02', 'srv03'], lowercase=True)
+        # SRV01 is stored lowercased, srv02 exists under another domain
+        self.assertEqual(result, [
+            {'name': 'srv02.example.com', 'syncer_names': ['srv02']},
+            {'name': 'srv04', 'syncer_names': []},
+        ])
 
 
 class TestApplyDomain(unittest.TestCase):
