@@ -1679,6 +1679,9 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
         'cmdb_templates_by_condition',
         'cmdb_condition_typ',
         'cmdb_condition_blocks',
+        'shadow_labels',
+        'shadow_account_name',
+        'checkmk_once_downtimes',
     ]
     column_formatters = {
         **ObjectModelView.column_formatters,
