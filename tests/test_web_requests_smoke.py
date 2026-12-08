@@ -268,6 +268,17 @@ for needle in ('smoke-folder-rule', 'added to the list', 'contactgroups.groups',
                'folder-host-a', 'folder-host-b'):
     if needle not in page:
         fail(f'the folder debug does not show {needle!r}')
+# Switching to the shadow labels of one host changes its contact group;
+# the other host has no shadow labels and keeps its live one.
+Host.objects(hostname='folder-host-a').update(
+    set__shadow_labels={'team': 'team_x'}, set__shadow_account_name='shadow_src')
+before = {h.hostname: (h.cache, h.folder) for h in Host.objects()}
+page = check(f'{base}/?calculate=1&shadow=1', 200).get_data(as_text=True)
+changes = page.split('Changes with shadow data', 1)[-1].split('folder(s).', 1)[0]
+if 'team_x' not in changes or 'team_b' not in changes:
+    fail('the shadow comparison does not show the changed contact groups')
+if 'another folder' in changes:
+    fail('the shadow comparison reports a host move that does not happen')
 after = {h.hostname: (h.cache, h.folder) for h in Host.objects()}
 eq(after, before, 'hosts after the calculation')
 

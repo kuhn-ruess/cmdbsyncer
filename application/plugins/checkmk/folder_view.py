@@ -14,6 +14,7 @@ gave which value, and what the merge made of it.
 import contextlib
 import io
 
+from application.helpers.shadow_data import shadow_diff, shadow_view
 from application.modules.rule.rule import format_condition
 from .rules import folder_options_tree
 from .syncer import drop_unset_folder_values, merge_folder_attributes
@@ -168,6 +169,31 @@ def build_folders(host_results):
     return folders
 
 
+def _host_folders(folders):
+    return {host: path for path, folder in folders.items()
+            for host in folder['hosts']}
+
+
+def shadow_changes(live, shadow):
+    """
+    What switching to the shadow labels changes in the folders: ``moves``
+    as ``(host, live folder, shadow folder)``, a side None where the
+    export leaves the host out, and ``options`` as ``(folder, key, live
+    value, shadow value)`` for the folder options that differ.
+    """
+    live_hosts, shadow_hosts = _host_folders(live), _host_folders(shadow)
+    moves = [(host, live_hosts.get(host), shadow_hosts.get(host))
+             for host in sorted(set(live_hosts) | set(shadow_hosts))
+             if live_hosts.get(host) != shadow_hosts.get(host)]
+    options = []
+    for path in sorted(set(live) | set(shadow)):
+        for key, old, new in shadow_diff(
+                (live.get(path) or {}).get('attributes'),
+                (shadow.get(path) or {}).get('attributes')):
+            options.append((path, key, old, new))
+    return {'moves': moves, 'options': options}
+
+
 def subtree_hosts(folders, path):
     """Every host of the folder ``path`` and of its sub-folders."""
     if path == '/':
@@ -270,7 +296,7 @@ class FolderCalculation:
     on the host debug page.
     """
 
-    def __init__(self, account=None):
+    def __init__(self, account=None, shadow=False):
         # pylint: disable=import-outside-toplevel
         from . import _load_rules
         from .rules import host_folder_engine
@@ -286,7 +312,11 @@ class FolderCalculation:
         if self.account:
             # The name the export runs under, its object filter is keyed by it.
             self.syncer.name = f"Sync Hosts to Account: {self.syncer.account_name}"
+        # With ``shadow`` every host with shadow labels is calculated once
+        # more from them, see shadow_folders().
+        self.shadow = shadow
         self.results = []
+        self.shadow_results = []
 
     def _hosts(self):
         from application.models.host import Host  # pylint: disable=import-outside-toplevel
@@ -305,29 +335,53 @@ class FolderCalculation:
         """
         syncer = self.syncer
         self.results = []
+        self.shadow_results = []
         for db_host in self._hosts():
             if self.account and (
                     not syncer.use_host(db_host.hostname, db_host.source_account_name)
                     or syncer.project_denied_for_account(db_host.project)):
                 continue
-            # Calculate fresh, like the host debug page. Only the copy in
-            # memory is emptied, the host is never saved.
-            db_host.cache = {}
-            attributes = syncer.get_attributes(db_host, False, persist_cache=False)
-            if not attributes:
+            result = self._calculate_host(db_host)
+            if result:
+                self.results.append(result)
+            if not self.shadow:
                 continue
-            actions = self._outcomes(db_host, attributes)
-            # pylint: disable-next=protected-access
-            if not syncer._host_result_exported(True, (actions, attributes),
-                                                db_host.project):
+            if not db_host.shadow_labels:
+                # Nothing to switch to: the host stays as it is.
+                if result:
+                    self.shadow_results.append(result)
                 continue
-            self.results.append((db_host, actions, attributes))
+            with shadow_view():
+                result = self._calculate_host(db_host)
+            if result:
+                self.shadow_results.append(result)
         return self.results
+
+    def _calculate_host(self, db_host):
+        """``(db_host, actions, attributes)``, None if it is not exported."""
+        syncer = self.syncer
+        # Calculate fresh, like the host debug page. Only the copy in
+        # memory is emptied, the host is never saved.
+        db_host.cache = {}
+        attributes = syncer.get_attributes(db_host, False, persist_cache=False)
+        if not attributes:
+            return None
+        actions = self._outcomes(db_host, attributes)
+        # pylint: disable-next=protected-access
+        if not syncer._host_result_exported(True, (actions, attributes),
+                                            db_host.project):
+            return None
+        return db_host, actions, attributes
 
     def folders(self):
         """``build_folders`` of the calculated hosts."""
         return build_folders([(db_host.hostname, actions)
                               for db_host, actions, _ in self.results])
+
+    def shadow_folders(self):
+        """``build_folders`` as it would be with the shadow labels."""
+        return build_folders([(db_host.hostname, actions)
+                              for db_host, actions, _ in self.shadow_results])
 
     def attribute_rules(self, folder):
         """

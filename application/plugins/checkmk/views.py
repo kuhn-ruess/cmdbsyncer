@@ -3693,18 +3693,24 @@ class CheckmkFolderView(BaseView):
         return [a.name for a in
                 Account.objects(enabled=True, type='cmkv2').order_by('name')]
 
-    def _calculate(self, account):
-        """``(calculation, folders, error)`` for ``account`` ('' = none)."""
+    def _calculate(self, account, shadow=False):
+        """
+        ``(calculation, folders, error)`` for ``account`` ('' = none). With
+        ``shadow`` the calculation also holds ``changes``, see shadow_changes.
+        """
         # pylint: disable=import-outside-toplevel
-        from .folder_view import FolderCalculation, scope_folders
+        from .folder_view import FolderCalculation, scope_folders, shadow_changes
         if account and account not in self._accounts():
             return None, None, f"Unknown Checkmk account: {account}"
         try:
             with mask_account_secrets():
-                calculation = FolderCalculation(account)
+                calculation = FolderCalculation(account, shadow=shadow)
                 calculation.run()
-                folders = scope_folders(calculation.folders(),
-                                        visible_hostnames(current_user))
+                visible = visible_hostnames(current_user)
+                folders = scope_folders(calculation.folders(), visible)
+                calculation.changes = shadow_changes(
+                    folders, scope_folders(calculation.shadow_folders(), visible)) \
+                    if shadow else None
         except Exception as exp:  # pylint: disable=broad-exception-caught
             return None, None, f"{type(exp).__name__}: {exp}"
         return calculation, folders, None
@@ -3713,9 +3719,11 @@ class CheckmkFolderView(BaseView):
     def index(self):
         """The folder list of the chosen account"""
         account = request.args.get('account', '').strip()
-        folders, error = None, None
+        shadow = bool(request.args.get('shadow'))
+        folders, error, changes = None, None, None
         if request.args.get('calculate'):
-            _, folders, error = self._calculate(account)
+            calculation, folders, error = self._calculate(account, shadow)
+            changes = calculation.changes if calculation else None
         rows = []
         if folders:
             # pylint: disable-next=import-outside-toplevel
@@ -3730,7 +3738,7 @@ class CheckmkFolderView(BaseView):
             'admin/checkmk_folders.html',
             accounts=self._accounts(), account=account,
             calculated=bool(request.args.get('calculate')),
-            rows=rows, error=error,
+            rows=rows, error=error, shadow=shadow, changes=changes,
             docu_link=docu_links['cmk_folders'])
 
     @expose('/debug', methods=['GET'])

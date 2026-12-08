@@ -45,6 +45,18 @@
                         export (object filter, limits, Projects, folder scope).
                     </small>
                 </div>
+                <div class="form-group col-md-4">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="shadow"
+                               name="shadow" value="1" {% if shadow %}checked{% endif %}>
+                        <label class="form-check-label" for="shadow">Compare with shadow data</label>
+                    </div>
+                    <small class="form-text text-muted">
+                        Calculates the hosts with labels from a shadow source
+                        account once more from those labels and lists what
+                        would change in the folders.
+                    </small>
+                </div>
                 <div class="form-group col-md-3">
                     <button type="submit" class="btn btn-primary">
                         <i class="fa fa-calculator"></i> Calculate
@@ -56,6 +68,52 @@
 
     {% if error %}
     <div class="alert alert-danger">{{ error }}</div>
+    {% endif %}
+
+    {% if calculated and not error and changes %}
+    <div class="card app-card mb-4">
+        <div class="card-body">
+            <h5>Changes with shadow data</h5>
+            {% if not changes.moves and not changes.options %}
+            <p class="text-muted mb-0">Switching to the shadow data changes no folder.</p>
+            {% endif %}
+            {% if changes.moves %}
+            <p class="text-muted">{{ changes.moves|length }} host(s) would land in another folder.</p>
+            <div class="table-scroll mb-3" style="max-height: 30em;">
+            <table class="table table-sm table-striped">
+                <thead><tr><th>Host</th><th>Folder now</th><th>Folder with shadow data</th></tr></thead>
+                <tbody>
+                {% for host, old, new in changes.moves %}
+                    <tr>
+                        <td>{{ host }}</td>
+                        <td>{% if old %}<code>{{ old }}</code>{% else %}<span class="text-muted">not exported</span>{% endif %}</td>
+                        <td>{% if new %}<code>{{ new }}</code>{% else %}<span class="text-muted">not exported</span>{% endif %}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+            </div>
+            {% endif %}
+            {% if changes.options %}
+            <p class="text-muted">{{ changes.options|length }} folder option(s) would change.</p>
+            <div class="table-scroll" style="max-height: 30em;">
+            <table class="table table-sm table-striped">
+                <thead><tr><th>Folder</th><th>Option</th><th>Now</th><th>With shadow data</th></tr></thead>
+                <tbody>
+                {% for path, key, old, new in changes.options %}
+                    <tr>
+                        <td><code>{{ path }}</code></td>
+                        <td><code>{{ key }}</code></td>
+                        <td>{% if old is none %}<span class="text-muted">not set</span>{% else %}{{ attr_value(old) }}{% endif %}</td>
+                        <td>{% if new is none %}<span class="text-muted">not set</span>{% else %}{{ attr_value(new) }}{% endif %}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+            </div>
+            {% endif %}
+        </div>
+    </div>
     {% endif %}
 
     {% if calculated and not error %}
