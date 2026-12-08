@@ -5,9 +5,9 @@ Shows what an operator usually has to discover by scrolling and
 filtering through Hosts: how many objects each source delivered, how
 many are stale or archived, which hostnames look like duplicates,
 which configured CMDB fields are most often empty and which configured
-accounts never delivered anything. The page is read-only — actions
-stay on the relevant list views. CSV export is offered per section so
-findings can be handed off to ticketing.
+accounts never delivered anything. Duplicates can be archived from the
+page, other actions stay on the relevant list views. CSV export is
+offered per section so findings can be handed off to ticketing.
 """
 import csv
 import io
@@ -18,6 +18,7 @@ import re
 from flask import Response, request, url_for, flash, redirect, abort
 from flask_admin import BaseView, expose
 from flask_login import current_user
+from mongoengine import Q
 
 from application import app
 from application.docu_links import docu_links
@@ -190,7 +191,9 @@ def _archive_pass(archive_q, per_source, normalized):
         per_source[host.source_account_name or '(none)']['archived'] += 1
         key = _normalize_hostname(host.hostname)
         if key:
-            normalized[key].append({'name': host.hostname, 'archived': True})
+            normalized[key].append({'name': host.hostname, 'archived': True,
+                                    'account': host.source_account_name or '',
+                                    'id': str(host.id)})
     return total
 
 
@@ -243,7 +246,9 @@ def _collect(now):  # pylint: disable=too-many-locals
 
         key = _normalize_hostname(host.hostname)
         if key:
-            normalized[key].append({'name': host.hostname, 'archived': False})
+            normalized[key].append({'name': host.hostname, 'archived': False,
+                                    'account': host.source_account_name or '',
+                                    'id': str(host.id)})
 
         if has_cmdb_schema:
             missing = _missing_cmdb_fields(host, cmdb_models, all_required)
@@ -323,6 +328,23 @@ def _change_templates(mode, template, names, apply):
     }
 
 
+_UNTEMPLATED_LIMIT = 1000
+
+
+def _untemplated_hosts():
+    """
+    The live hosts and objects without any template the user may see,
+    sorted by name, at most _UNTEMPLATED_LIMIT. Returns (hosts, total).
+    """
+    # pylint: disable-next=import-outside-toplevel
+    from application.views.host import _scope_hosts_to_user
+    query = _scope_hosts_to_user(Host.objects(
+        Q(cmdb_templates__size=0) | Q(cmdb_templates__exists=False),
+        object_type__ne='template', deleted_at__exists=False,
+    )).only('hostname', 'source_account_name', 'object_type')
+    return list(query.order_by('hostname').limit(_UNTEMPLATED_LIMIT)), query.count()
+
+
 def _csv_response(filename, header, rows):
     """Build a streamed CSV response so operators can hand off findings."""
     buf = io.StringIO()
@@ -384,6 +406,28 @@ class DataQualityView(BaseView):
             stale_filter_idx=idx.get('Stale'),
             **data,
         )
+
+    @expose('/duplicates/archive', methods=['POST'])
+    def archive_duplicates(self):
+        """
+        Archive the ticked hosts of the duplicate list, like Delete in the
+        host list: restorable from the Archive, an import does not bring
+        them back. Needs the Hosts right.
+        """
+        # pylint: disable-next=import-outside-toplevel
+        from application.views.host import _scope_hosts_to_user, archive_hosts
+        target = url_for('.index') + '#duplicates'
+        if not current_user.has_right('host'):
+            flash('You need the Hosts right to archive hosts.', 'error')
+            return redirect(target)
+        ids = request.form.getlist('host_id')
+        hosts = _scope_hosts_to_user(Host.objects(
+            id__in=ids, object_type__ne='template', deleted_at__exists=False))
+        actor = getattr(current_user, 'email', None) or 'web UI'
+        count = archive_hosts(hosts, f"deleted via Data Quality by {actor}")
+        flash(f'Archived {count} host(s). Restore them from Objects > Archive.',
+              'success' if count else 'info')
+        return redirect(target)
 
     @expose('/attributes')
     def attributes(self):
@@ -488,6 +532,8 @@ class DataQualityView(BaseView):
         if form['mode'] not in _TEMPLATE_MODES:
             form['mode'] = 'assign'
         result = None
+        if request.method == 'POST' and request.form.get('untemplated'):
+            return self._assign_untemplated(templates)
         if request.method == 'POST':
             names = split_pasted_hostnames(form['hostnames'])
             template = next((tpl for tpl in templates
@@ -505,8 +551,33 @@ class DataQualityView(BaseView):
                 flash(f"{verb} template '{template.hostname}': "
                       f"{len(result['changed'])} host(s)", 'success')
                 return redirect(url_for('.host_templates'))
+        untemplated, untemplated_total = (_untemplated_hosts()
+                                          if request.args.get('untemplated')
+                                          else (None, 0))
         return self.render('admin/data_quality_host_templates.html',
-                           templates=templates, form=form, result=result)
+                           templates=templates, form=form, result=result,
+                           untemplated=untemplated, untemplated_total=untemplated_total,
+                           untemplated_limit=_UNTEMPLATED_LIMIT)
+
+    @staticmethod
+    def _assign_untemplated(templates):
+        """Give the ticked templates to the ticked hosts without templates."""
+        target = url_for('.host_templates', untemplated=1)
+        if not current_user.has_right('host'):
+            flash('You need the Hosts right to change templates.', 'error')
+            return redirect(target)
+        names = request.form.getlist('hostname')
+        chosen = [tpl for tpl in templates
+                  if str(tpl.id) in set(request.form.getlist('template_id'))]
+        if not names or not chosen:
+            flash('Tick hosts and at least one template.', 'error')
+            return redirect(target)
+        changed = set()
+        for template in chosen:
+            changed.update(_change_templates('assign', template, names, True)['changed'])
+        flash(f"Assigned {', '.join(tpl.hostname for tpl in chosen)} to "
+              f"{len(changed)} host(s)", 'success')
+        return redirect(target)
 
     @staticmethod
     def _export(section, data):
@@ -515,7 +586,8 @@ class DataQualityView(BaseView):
             'duplicates': lambda d: _csv_response(
                 'duplicates.csv', ['count', 'hostnames'],
                 [(len(c), ', '.join(
-                    m['name'] + (' (archived)' if m['archived'] else '')
+                    m['name'] + (f" [{m['account']}]" if m['account'] else '')
+                    + (' (archived)' if m['archived'] else '')
                     for m in c)) for c in d['duplicates']]),
             'empty_fields': lambda d: _csv_response(
                 'empty_fields.csv', ['hostname', 'object_type', 'missing'],

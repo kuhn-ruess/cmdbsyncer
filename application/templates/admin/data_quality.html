@@ -353,10 +353,14 @@
         shown as context on such a group, but never makes a group on its own.
     </p>
     {% if duplicates %}
+    {% set can_archive = current_user.has_right('host') %}
+    <form method="POST" action="{{ url_for('.archive_duplicates') }}"
+          onsubmit="return confirm('Archive the ticked hosts? They can be restored from Objects > Archive.');">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
     <div class="app-card dq-card"><div class="table-responsive">
         <table class="table table-sm">
             <thead>
-                <tr><th>Group</th><th>Hostnames</th></tr>
+                <tr><th>Group</th><th>Hostnames <small class="text-muted">(source account)</small></th></tr>
             </thead>
             <tbody>
                 {% for cluster in duplicates %}
@@ -364,22 +368,31 @@
                     <td><code>{{ cluster|length }}</code></td>
                     <td>
                         {% for member in cluster %}
+                        <span class="mr-3" style="white-space: nowrap; display: inline-block;">
                         {% if member.archived %}
                         {% if archive_list_url %}
                         <a href="{{ archive_list_url }}?flt0_0={{ member.name }}"
-                           class="badge badge-light mr-1" style="text-decoration:none;"
+                           class="badge badge-light" style="text-decoration:none;"
                            title="Archived host">{{ member.name }} <em>(archived)</em></a>
                         {% else %}
-                        <span class="badge badge-light mr-1"
+                        <span class="badge badge-light"
                               title="Archived host">{{ member.name }} <em>(archived)</em></span>
                         {% endif %}
-                        {% elif hostname_filter_idx is not none %}
+                        {% else %}
+                        {% if can_archive %}
+                        <input type="checkbox" name="host_id" value="{{ member.id }}"
+                               id="dup_{{ member.id }}" aria-label="Archive {{ member.name }}">
+                        {% endif %}
+                        {% if hostname_filter_idx is not none %}
                         <a href="{{ host_list_url }}?flt0_{{ hostname_filter_idx }}={{ member.name }}"
-                           class="badge badge-secondary mr-1"
+                           class="badge badge-secondary"
                            style="text-decoration:none;">{{ member.name }}</a>
                         {% else %}
-                        <span class="badge badge-secondary mr-1">{{ member.name }}</span>
+                        <span class="badge badge-secondary">{{ member.name }}</span>
                         {% endif %}
+                        {% endif %}
+                        <small class="text-muted">{{ member.account or 'no account' }}</small>
+                        </span>
                         {% endfor %}
                     </td>
                 </tr>
@@ -387,6 +400,11 @@
             </tbody>
         </table>
     </div></div>
+    {% if can_archive %}
+    <button type="submit" class="btn btn-danger btn-sm mb-4">
+        <i class="fa fa-archive"></i> Archive ticked hosts</button>
+    {% endif %}
+    </form>
     {% else %}
     <p class="text-muted mb-4">No duplicate-looking hostnames found.</p>
     {% endif %}

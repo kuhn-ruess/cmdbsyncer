@@ -970,6 +970,33 @@ class _TimelineRowActionMixin:  # pylint: disable=too-few-public-methods
                 if 'timeline' not in row_action_target(action)]
 
 
+def release_folder_seat(host):
+    """Give the Checkmk pool folder seat of a host back."""
+    if host.folder:
+        folder = CheckmkFolderPool.objects.get(folder_name__iexact=host.folder)
+        if folder.folder_seats_taken > 0:
+            folder.folder_seats_taken -= 1
+            folder.save()
+
+
+def archive_hosts(hosts, reason):
+    """
+    Soft-delete ``hosts`` like the Delete of the host list: the pool seat
+    goes back, the host is archived with ``reason`` and stays restorable.
+    Returns the number archived.
+    """
+    archived = 0
+    for host in hosts:
+        try:
+            release_folder_seat(host)
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+        if host.soft_delete(reason=reason):
+            host.save()
+            archived += 1
+    return archived
+
+
 class _SoftDeleteHostMixin:
     """
     Replace per-row / bulk Delete with `Host.soft_delete`. Hard delete
@@ -2633,11 +2660,7 @@ Impact Chain.
         Housekeeping on host deletion (called by the soft-delete mixin
         before the host transitions to archived).
         """
-        if model.folder:
-            folder = CheckmkFolderPool.objects.get(folder_name__iexact=model.folder)
-            if folder.folder_seats_taken > 0:
-                folder.folder_seats_taken -= 1
-                folder.save()
+        release_folder_seat(model)
 
 
     def on_model_change(self, form, model, _is_created):

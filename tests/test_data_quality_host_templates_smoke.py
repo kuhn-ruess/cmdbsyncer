@@ -62,6 +62,17 @@ eq(names('srv01'), ['tpl_a'], 'srv01 after assign')
 eq(names('srv02'), ['tpl_a'], 'srv02 after assign')
 eq(names('srv03'), ['tpl_a'], 'srv03 after assign')
 eq(names('srv04'), ['tpl_b'], 'archived srv04 after assign')
+
+# Hosts without templates: listed, and the ticked ones get every ticked template
+make('srv05')
+make('srv06')
+page = check(url + '?untemplated=1', 200).get_data(as_text=True)
+eq(('value="srv05"' in page, 'value="srv01"' in page), (True, False),
+   'only hosts without templates listed')
+check(url, 302, method='post', data={
+    'csrf_token': csrf(url), 'untemplated': '1', 'hostname': ['srv05'],
+    'template_id': [str(tpl_a.id), str(tpl_b.id)]})
+eq((names('srv05'), names('srv06')), (['tpl_a', 'tpl_b'], []), 'templates for ticked hosts')
 print('HOST_TEMPLATES_OK')
 '''
 
