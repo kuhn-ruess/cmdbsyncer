@@ -55,6 +55,20 @@ eq(native.cache, {}, 'cache of the CMDB host')
 eq(native.source_account_id, CMDB_SOURCE_ACCOUNT_ID, 'account of the CMDB host')
 eq(native.set_account(ACCOUNT), False, 'the CMDB host stays locked')
 
+# Mounted under a path prefix (mod_wsgi, proxy), the list hands the
+# dialog a return address with the prefix, and the redirect keeps it.
+import re
+mounted = {'SCRIPT_NAME': '/syncer'}
+page = check(f'{base}?search=imported', 200,
+             environ_overrides=mounted).get_data(as_text=True)
+return_to = re.search(r'name="return_to" value="([^"]*)"', page).group(1)
+response = check(f'{base}process_template_assignment', 302, method='post', data={
+    'host_ids': ids, 'template_id': str(template.id), 'csrf_token': token,
+    'return_to': return_to.replace('&amp;', '&')}, environ_overrides=mounted)
+location = response.headers['Location']
+if not location.split('://', 1)[-1].split('/', 1)[-1].startswith('syncer/admin/host/'):
+    fail(f'the redirect leaves the mount prefix: {location}')
+
 print('SET_TEMPLATE_OK')
 '''
 

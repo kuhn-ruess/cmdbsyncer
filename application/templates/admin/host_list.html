@@ -121,7 +121,7 @@
       <form method="POST" action="{{ url_for('.process_template_assignment') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="host_ids" id="setTemplateHostIds" value="">
-        <input type="hidden" name="return_to" value="{{ request.full_path }}">
+        <input type="hidden" name="return_to" value="{{ request.script_root }}{{ request.full_path }}">
 
         <div class="modal-header">
           <h5 class="modal-title" id="setTemplateModalLabel">Set CMDB Template</h5>
@@ -161,7 +161,7 @@
       <form method="POST" action="{{ url_for('.process_template_removal') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="host_ids" id="removeTemplateHostIds" value="">
-        <input type="hidden" name="return_to" value="{{ request.full_path }}">
+        <input type="hidden" name="return_to" value="{{ request.script_root }}{{ request.full_path }}">
 
         <div class="modal-header">
           <h5 class="modal-title" id="removeTemplateModalLabel">Remove CMDB Template</h5>
@@ -202,7 +202,7 @@
       <form method="POST" action="{{ url_for('.process_project_assignment') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="host_ids" id="assignProjectHostIds" value="">
-        <input type="hidden" name="return_to" value="{{ request.full_path }}">
+        <input type="hidden" name="return_to" value="{{ request.script_root }}{{ request.full_path }}">
 
         <div class="modal-header">
           <h5 class="modal-title" id="assignProjectModalLabel">Assign Project</h5>
@@ -242,7 +242,7 @@
       <form method="POST" action="{{ url_for('.process_set_account') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="host_ids" id="setAccountHostIds" value="">
-        <input type="hidden" name="return_to" value="{{ request.full_path }}">
+        <input type="hidden" name="return_to" value="{{ request.script_root }}{{ request.full_path }}">
 
         <div class="modal-header">
           <h5 class="modal-title" id="setAccountModalLabel">Set Account</h5>
@@ -284,7 +284,7 @@
       <form method="POST" action="{{ url_for('.bulk_label_process') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="host_ids" id="bulkLabelHostIds" value="">
-        <input type="hidden" name="return_to" value="{{ request.full_path }}">
+        <input type="hidden" name="return_to" value="{{ request.script_root }}{{ request.full_path }}">
 
         <div class="modal-header">
           <h5 class="modal-title" id="bulkLabelModalLabel">Bulk edit labels</h5>
@@ -401,7 +401,7 @@
       <form method="POST" id="bulkAddForm" action="{{ url_for('.bulk_add_process') }}"
             enctype="multipart/form-data">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="return_to" value="{{ request.full_path }}">
+        <input type="hidden" name="return_to" value="{{ request.script_root }}{{ request.full_path }}">
 
         <div class="modal-header">
           <h5 class="modal-title" id="bulkAddModalLabel">Add hosts</h5>
