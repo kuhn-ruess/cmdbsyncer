@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch, call
 
 from application.plugins.checkmk.syncer import SyncCMK2, merge_folder_attributes
 from application.plugins.checkmk.cmk2 import CmkException
+from application.plugins.checkmk.rules import CheckmkRule
 
 
 class TestSyncCMK2(unittest.TestCase):
@@ -303,6 +304,41 @@ class TestSyncCMK2(unittest.TestCase):
         mock_request.assert_called_once_with(
             "/domain-types/host_config/actions/bulk-delete/invoke",
             data={'entries': ['gone']}, method="POST")
+
+    @patch('application.plugins.checkmk.syncer.Host')
+    @patch('application.plugins.checkmk.syncer.app')
+    @patch('application.plugins.checkmk.syncer.CC')
+    @patch('builtins.print')
+    def test_cleanup_hosts_keeps_dont_delete_hosts(self, _mock_print, mock_cc,
+                                                   mock_app, mock_host):
+        """A host left out of the export stays when its rules say Don't Delete"""
+        mock_app.config = self.mock_app_config
+        mock_cc.OKBLUE = mock_cc.ENDC = mock_cc.WARNING = ''
+        keep, gone = Mock(), Mock()
+        keep.hostname, gone.hostname = 'keep', 'gone'
+        mock_host.objects.return_value = [keep, gone]
+        self.syncer.config = {}
+        self.syncer.synced_hosts = []
+        self.syncer.failed_hosts = []
+        self.syncer.filter = None
+        ext = {'extensions': {'attributes':
+            {'labels': {'cmdb_syncer': 'test_account_123'}}}}
+        self.syncer.checkmk_hosts = {'keep': ext, 'gone': ext}
+        rules = CheckmkRule()
+        rules.rules = [{'_id': 'r1', 'name': 'keep', 'condition_typ': 'anyway',
+                        'outcomes': [{'action': 'dont_delete', 'action_param': ''}]}]
+        self.syncer.actions = Mock()
+        self.syncer.actions.get_outcomes.side_effect = lambda db_host, _attrs, **_kw: (
+            rules.add_outcomes(db_host, rules.rules[0]['outcomes'], {})
+            if db_host is keep else {})
+        sent = []
+        with patch.object(self.syncer, 'get_attributes', return_value={'all': {}}), \
+             patch.object(self.syncer, 'request',
+                          side_effect=lambda _url, data=None, **_kw: sent.append(data)
+                          or ({}, {})):
+            self.syncer.cleanup_hosts()
+
+        self.assertEqual(sent, [{'entries': ['gone']}])
 
     @patch('application.plugins.checkmk.syncer.app')
     @patch('application.plugins.checkmk.syncer.CC')

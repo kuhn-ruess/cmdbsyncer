@@ -199,6 +199,10 @@ ACTION_CATALOG = [
             {"value": "dont_create", "name": "Don't Create",
              "desc": "Don't create the host if missing, but still update it.",
              "param": ""},
+            {"value": "dont_delete", "name": "Don't Delete",
+             "desc": "Never delete the host from Checkmk, also when the export "
+                     "leaves it out. Works while the host exists in the Syncer.",
+             "param": ""},
         ],
     },
     {

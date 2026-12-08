@@ -383,6 +383,7 @@ class CheckmkRule(Rule):
             ('dont_move', False),
             ('dont_create', False),
             ('dont_update', False),
+            ('dont_delete', False),
         ]
         for choice, default in possible_outcomes:
             outcomes.setdefault(choice, default)
@@ -412,6 +413,9 @@ class CheckmkRule(Rule):
 
             if outcome['action'] == 'dont_update':
                 outcomes['dont_update'] = True
+
+            if outcome['action'] == 'dont_delete':
+                outcomes['dont_delete'] = True
 
             if outcome['action'] == 'prefix_labels':
                 outcomes['label_prefix'] = _maybe_render(action_param, **self.attributes)

@@ -758,6 +758,28 @@ class SyncCMK2(CMK2):
         for cluster in self.cluster_updates:
             self.update_cluster_nodes(*cluster)
 
+    def hosts_not_to_delete(self, hostnames):
+        """
+        The hosts of ``hostnames`` a rule with Don't Delete matches. They
+        are left out of the export, so their rules are evaluated here,
+        without the filter that may have dropped them. Only hosts that
+        exist in the Syncer can match.
+        """
+        if not hostnames:
+            return set()
+        keep = set()
+        host_filter, self.filter = self.filter, None
+        try:
+            for db_host in Host.objects(hostname__in=list(hostnames),
+                                        deleted_at__exists=False):
+                attributes = self.get_attributes(db_host, False)
+                if attributes and self.get_host_actions(
+                        db_host, attributes['all']).get('dont_delete'):
+                    keep.add(db_host.hostname)
+        finally:
+            self.filter = host_filter
+        return keep
+
     # pylint: disable-next=too-many-branches
     def cleanup_hosts(self):
         """
@@ -780,9 +802,13 @@ class SyncCMK2(CMK2):
             host_labels = host_data['extensions']['attributes'].get('labels',{})
             if host_labels.get('cmdb_syncer') == self.account_id:
                 if host not in synced_hosts:
-                    # Delete host
                     delete_list.append(host)
-                    print(f"{CC.WARNING} *{CC.ENDC} Going to Delete host {host}")
+        kept = self.hosts_not_to_delete(delete_list)
+        for host in kept:
+            print(f"{CC.OKBLUE} *{CC.ENDC} Keeping host {host}: Don't Delete")
+        delete_list = [host for host in delete_list if host not in kept]
+        for host in delete_list:
+            print(f"{CC.WARNING} *{CC.ENDC} Going to Delete host {host}")
 
         if delete_limit := self.config.get('dont_delete_hosts_if_more_then'):
             if len(delete_list) > int(delete_limit):
