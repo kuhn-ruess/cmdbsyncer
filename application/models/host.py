@@ -94,6 +94,15 @@ class CmdbField(db.EmbeddedDocument):  # pylint: disable=too-few-public-methods
     field_value = db.StringField(max_length=255)
 
 
+class TemplateConditionBlock(db.EmbeddedDocument):  # pylint: disable=too-few-public-methods
+    """
+    A further set of conditions of a template: the template matches a
+    host when its own conditions or one of these blocks match.
+    """
+    condition_typ = db.StringField(choices=rule_types)
+    conditions = db.ListField(field=db.EmbeddedDocumentField(document_type="FullCondition"))
+
+
 class HostRelation(db.EmbeddedDocument):  # pylint: disable=too-few-public-methods
     """
     Typed link from one Host to another. Stored only on the source side
@@ -128,6 +137,9 @@ class Host(HostLabelsMixin, db.Document):
     cmdb_condition_typ = db.StringField(choices=rule_types)
     cmdb_conditions = db.ListField(
         field=db.EmbeddedDocumentField(document_type="FullCondition"))
+    # Further condition sets, each matched on its own (or)
+    cmdb_condition_blocks = db.ListField(
+        field=db.EmbeddedDocumentField(document_type="TemplateConditionBlock"))
     # The templates of a host given by their conditions. Only these come
     # off again when the conditions stop matching, a template assigned by
     # hand stays.

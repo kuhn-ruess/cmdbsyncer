@@ -747,12 +747,19 @@ def _render_template_conditions(_view, _context, model, _name):
     """
     # pylint: disable-next=import-outside-toplevel,cyclic-import
     from application.modules.rule.views import _render_condition_typ, _render_full_conditions
-    if not model.cmdb_condition_typ:
+    blocks = [(model.cmdb_condition_typ, model.cmdb_conditions)]
+    blocks += [(block.condition_typ, block.conditions)
+               for block in model.cmdb_condition_blocks or []]
+    parts = []
+    for typ, conditions in blocks:
+        if not typ:
+            continue
+        rule = SimpleNamespace(condition_typ=typ, conditions=conditions or [])
+        parts.append(_render_condition_typ(None, None, rule, None)
+                     + _render_full_conditions(None, None, rule, None))
+    if not parts:
         return Markup('<span class="text-muted">assigned by hand</span>')
-    rule = SimpleNamespace(condition_typ=model.cmdb_condition_typ,
-                           conditions=model.cmdb_conditions or [])
-    return _render_condition_typ(None, None, rule, None) \
-        + _render_full_conditions(None, None, rule, None)
+    return Markup('<div class="text-muted small">or</div>').join(parts)
 
 
 def get_rule_json(_view, _context, model, _name):

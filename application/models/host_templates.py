@@ -5,7 +5,7 @@ A CMDB template is a Host document with `object_type='template'`. A
 template with conditions goes to every host they match and comes off a
 host that stops matching: on every save of a host
 (`apply_condition_templates_on_save`) and of the template
-(`sync_condition_template`). A template without conditions is only
+(`start_condition_sync`, in the background). A template without conditions is only
 assigned by hand or by an import account.
 """
 
@@ -283,15 +283,32 @@ def clear_consumer_cache(_sender, document, created=False, **_kwargs):
 # Templates with conditions, loaded at most once per this many seconds
 # per process. A template edited in another process reaches the hosts
 # this process saves after that time; the template save itself re-runs
-# the match over all hosts (see sync_condition_template).
+# the match over all hosts (see sync_condition_templates).
 CONDITION_TEMPLATE_TTL = 60
 _condition_template_cache = {'loaded': 0.0, 'templates': []}
 
 
+def _usable(typ, conditions):
+    """A condition set that can match: every host, or some conditions."""
+    return typ == 'anyway' or bool(typ in ('any', 'all') and conditions)
+
+
+def _raw_blocks(template):
+    """
+    The condition sets of a template as (typ, conditions): its own
+    conditions first, then the further blocks. Sets that cannot match
+    are left out.
+    """
+    blocks = [(getattr(template, 'cmdb_condition_typ', None),
+               getattr(template, 'cmdb_conditions', None) or [])]
+    blocks += [(block.condition_typ, block.conditions or [])
+               for block in getattr(template, 'cmdb_condition_blocks', None) or []]
+    return [(typ, conditions) for typ, conditions in blocks if _usable(typ, conditions)]
+
+
 def has_conditions(template):
     """True when the template is assigned by its own conditions."""
-    typ = getattr(template, 'cmdb_condition_typ', None)
-    return typ == 'anyway' or bool(typ and getattr(template, 'cmdb_conditions', None))
+    return bool(_raw_blocks(template))
 
 
 def condition_attributes(host):
@@ -326,42 +343,53 @@ def conditions_match(condition_typ, conditions, hostname, attributes):
     return any(hits) if condition_typ == 'any' else all(hits)
 
 
+def blocks_match(blocks, hostname, attributes):
+    """Does one of the (typ, conditions) sets match the host?"""
+    return any(conditions_match(typ, conditions, hostname, attributes)
+               for typ, conditions in blocks)
+
+
 _NEGATE_FIELDS = ('hostname_match_negate', 'tag_match_negate', 'value_match_negate')
 
 
-def _stored_conditions(template):
+def stored_conditions(conditions):
     """
-    The conditions of a template as plain dicts. A condition written
-    without the negate flags (API, script) reads as not negated, the rule
-    engine expects them.
+    Conditions as plain dicts. A condition written without the negate
+    flags (API, script) reads as not negated, the rule engine expects
+    them.
     """
-    conditions = []
-    for condition in template.cmdb_conditions or []:
+    result = []
+    for condition in conditions:
         stored = dict(condition.to_mongo())
         for name in _NEGATE_FIELDS:
             stored[name] = bool(stored.get(name))
-        conditions.append(stored)
-    return conditions
+        result.append(stored)
+    return result
+
+
+def condition_blocks(template):
+    """The condition sets of a template as (typ, condition dicts)."""
+    return [(typ, stored_conditions(conditions))
+            for typ, conditions in _raw_blocks(template)]
 
 
 def condition_templates(refresh=False):
     """
-    The active templates with conditions as (id, typ, conditions) tuples,
+    The active templates with conditions as (id, condition sets) tuples,
     cached for CONDITION_TEMPLATE_TTL seconds.
     """
     # pylint: disable=import-outside-toplevel
     import time
+    from mongoengine import Q
     from application.models.host import Host
     now = time.monotonic()
     cache = _condition_template_cache
     if refresh or now - cache['loaded'] > CONDITION_TEMPLATE_TTL:
-        cache['templates'] = [
-            (template.id, template.cmdb_condition_typ, _stored_conditions(template))
-            for template in Host.objects(object_type='template',
-                                         deleted_at__exists=False,
-                                         cmdb_condition_typ__in=['any', 'all', 'anyway'])
-            if has_conditions(template)
-        ]
+        query = Host.objects(Q(cmdb_condition_typ__in=['any', 'all', 'anyway'])
+                             | Q(cmdb_condition_blocks__0__exists=True),
+                             object_type='template', deleted_at__exists=False)
+        cache['templates'] = [(template.id, blocks) for template in query
+                              if (blocks := condition_blocks(template))]
         cache['loaded'] = now
     return cache['templates']
 
@@ -382,9 +410,9 @@ def apply_condition_templates(host):
     if not templates:
         return False
     attributes = condition_attributes(host)
-    wanted = {template_id for template_id, typ, conditions in templates
-              if conditions_match(typ, conditions, host.hostname, attributes)}
-    governed = {template_id for template_id, _typ, _conditions in templates}
+    wanted = {template_id for template_id, blocks in templates
+              if blocks_match(blocks, host.hostname, attributes)}
+    governed = {template_id for template_id, _blocks in templates}
     current = list(host.cmdb_templates or [])
     current_ids = [getattr(entry, 'id', entry) for entry in current]
     by_condition = set(host.cmdb_templates_by_condition or []) & set(current_ids)
@@ -423,41 +451,84 @@ def apply_condition_templates_on_save(_sender, document, **_kwargs):
     apply_condition_templates(document)
 
 
-def sync_condition_template(template):
+def sync_condition_templates(templates):
     """
-    Give ``template`` to every host its conditions match and take it off
-    the hosts it was given by its conditions and that no longer match.
-    Hosts it was assigned to by hand keep it. Returns (added, removed)
-    host counts.
+    Give each of ``templates`` to every host its conditions match and take
+    it off the hosts it was given by its conditions and that no longer
+    match, in one pass over the hosts. Hosts it was assigned to by hand
+    keep it. Returns {template id: (added, removed) host counts}.
     """
     # pylint: disable-next=import-outside-toplevel,cyclic-import
     from application.models.host import Host
+    plans = [(template.id, condition_blocks(template), [], []) for template in templates]
     hosts = Host.objects(object_type__ne='template', deleted_at__exists=False) \
         .only('hostname', 'labels', 'inventory', 'source_account_name', 'cmdb_templates',
               'cmdb_templates_by_condition') \
         .no_dereference()
-    typ, conditions = template.cmdb_condition_typ, _stored_conditions(template)
-    to_add, to_remove = [], []
     for host in hosts:
-        carries = template.id in {getattr(entry, 'id', entry)
-                                  for entry in host.cmdb_templates or []}
-        matches = conditions_match(typ, conditions, host.hostname,
-                                   condition_attributes(host))
-        if matches and not carries:
-            to_add.append(host.id)
-        elif carries and not matches \
-                and template.id in (host.cmdb_templates_by_condition or []):
-            to_remove.append(host.id)
-    if to_add:
-        Host.objects(id__in=to_add).update(
-            add_to_set__cmdb_templates=template.id,
-            add_to_set__cmdb_templates_by_condition=template.id, set__cache={})
-    if to_remove:
-        Host.objects(id__in=to_remove).update(
-            pull__cmdb_templates=template.id,
-            pull__cmdb_templates_by_condition=template.id, set__cache={})
+        carried = {getattr(entry, 'id', entry) for entry in host.cmdb_templates or []}
+        by_condition = set(host.cmdb_templates_by_condition or [])
+        attributes = condition_attributes(host)
+        for template_id, blocks, to_add, to_remove in plans:
+            matches = blocks_match(blocks, host.hostname, attributes)
+            if matches and template_id not in carried:
+                to_add.append(host.id)
+            elif not matches and template_id in carried and template_id in by_condition:
+                to_remove.append(host.id)
+    result = {}
+    for template_id, _blocks, to_add, to_remove in plans:
+        if to_add:
+            Host.objects(id__in=to_add).update(
+                add_to_set__cmdb_templates=template_id,
+                add_to_set__cmdb_templates_by_condition=template_id, set__cache={})
+        if to_remove:
+            Host.objects(id__in=to_remove).update(
+                pull__cmdb_templates=template_id,
+                pull__cmdb_templates_by_condition=template_id, set__cache={})
+        result[template_id] = (len(to_add), len(to_remove))
     clear_condition_template_cache()
-    return len(to_add), len(to_remove)
+    return result
+
+
+def sync_condition_template(template):
+    """sync_condition_templates for one template, returns (added, removed)."""
+    return sync_condition_templates([template])[template.id]
+
+
+def run_condition_sync(template_ids, source):
+    """
+    Sync the templates of ``template_ids`` and write the outcome into the
+    Log under ``source``.
+    """
+    # pylint: disable=import-outside-toplevel,cyclic-import
+    from application import app, log
+    from application.models.host import Host
+    with app.app_context():
+        try:
+            templates = list(Host.objects(id__in=list(template_ids), object_type='template',
+                                          deleted_at__exists=False))
+            result = sync_condition_templates(templates)
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            log.log(f"{source}: assigning templates by their conditions failed: {error}",
+                    source=source)
+            return
+        details = [(template.hostname, f"{result[template.id][0]} host(s) added, "
+                                       f"{result[template.id][1]} removed")
+                   for template in templates]
+        log.log(f"{source}: assigned {len(templates)} template(s) by their conditions",
+                source=source, details=details)
+
+
+def start_condition_sync(template_ids, source):
+    """
+    Run run_condition_sync in a thread: matching every host takes longer
+    than a web request may on a large installation. The result goes into
+    the Log.
+    """
+    # pylint: disable-next=import-outside-toplevel
+    import threading
+    threading.Thread(target=run_condition_sync, args=(list(template_ids), source),
+                     daemon=True, name='template-condition-sync').start()
 
 
 def migrate_cmdb_match():
@@ -476,6 +547,7 @@ def migrate_cmdb_match():
     from application.models.host import Host
     from application.modules.rule.models import FullCondition
     report = []
+    converted = []
     for template in Host.objects(object_type='template', cmdb_match__nin=[None, '']):
         pattern = template.cmdb_match
         parsed = parse_cmdb_match(pattern)
@@ -498,6 +570,9 @@ def migrate_cmdb_match():
             # Assigned again by its conditions once it is restored
             report.append((template.hostname, f"'{pattern}' converted"))
             continue
-        added, _removed = sync_condition_template(template)
-        report.append((template.hostname, f"'{pattern}' converted, given to {added} host(s)"))
+        converted.append((template, pattern))
+    result = sync_condition_templates([template for template, _pattern in converted])
+    for template, pattern in converted:
+        report.append((template.hostname, f"'{pattern}' converted, given to "
+                                          f"{result[template.id][0]} host(s)"))
     return report

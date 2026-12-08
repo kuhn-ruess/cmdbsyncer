@@ -33,6 +33,11 @@
     all of them, and the first template providing an attribute wins, not the last rule.
   </div>
   {% endif %}
+  <p class="text-muted">
+    Rules with the same template name and attributes become one template that matches
+    the conditions of any of them. A template that exists with these attributes gets
+    the conditions added.
+  </p>
   <form method="POST">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="attribute" value="{{ attribute }}">
@@ -53,6 +58,7 @@
           {% set rule_id = row.rule.id|string %}
           <tr>
             <td><input type="checkbox" class="ca-rule" name="rule" value="{{ rule_id }}"
+                       {% if row.checked %}checked{% endif %}
                        aria-label="Create a template from {{ row.rule.name }}"></td>
             <td>
               <strong>{{ row.rule.name }}</strong><br>
@@ -68,7 +74,15 @@
             </td>
             <td>{{ row.hosts }}</td>
             <td><input type="text" class="form-control" name="name_{{ rule_id }}"
-                       value="{{ row.name }}" aria-label="Template name"></td>
+                       value="{{ row.name }}" aria-label="Template name">
+              {% if row.problem %}<div class="text-danger small mt-1">{{ row.problem }}</div>
+              {% if row.acceptable %}
+              <div class="form-check small">
+                <input type="checkbox" class="form-check-input" name="accept" value="{{ rule_id }}"
+                       id="accept_{{ rule_id }}">
+                <label class="form-check-label" for="accept_{{ rule_id }}">Add anyway, the template keeps these attributes</label>
+              </div>
+              {% endif %}{% endif %}</td>
             <td><textarea class="form-control" name="attributes_{{ rule_id }}" rows="3"
                           style="font-family: monospace; min-width: 16rem;"
                           aria-label="Template attributes">{{ row.attributes }}</textarea></td>
@@ -92,6 +106,7 @@
       document.querySelectorAll('.ca-rule').forEach(function (box) {
         box.addEventListener('change', update);
       });
+      update();
     }());
   </script>
   {% endif %}

@@ -18,7 +18,7 @@ from application import app, logger, log
 from application._version import __version__ as _SYNCER_VERSION
 from application.models.host import Host
 from application.models.host_templates import (condition_templates, migrate_cmdb_match,
-                                               sync_condition_template)
+                                               sync_condition_templates)
 from application.modules.debug import ColorCodes as CC
 from application.plugins.checkmk.poolfolder import remove_seat
 from application.plugins.checkmk.server_schedule import sync_cron_group
@@ -477,8 +477,10 @@ def update_cmdb():
     Re-apply the conditions of every template to all hosts
     """
     print(f"{CC.HEADER} ***** Update Templates ***** {CC.ENDC}")
-    for template in Host.objects(id__in=[entry[0] for entry in condition_templates(True)]):
-        added, removed = sync_condition_template(template)
+    templates = list(Host.objects(id__in=[entry[0] for entry in condition_templates(True)]))
+    result = sync_condition_templates(templates)
+    for template in templates:
+        added, removed = result[template.id]
         print(f"{CC.OKGREEN}  ** {CC.ENDC}{template.hostname}: "
               f"{added} added, {removed} removed")
     print(f"{CC.OKGREEN}  ** {CC.ENDC}Done")

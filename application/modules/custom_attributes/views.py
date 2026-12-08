@@ -175,6 +175,8 @@ class CustomAttributeView(RuleModelView):
         if not app.config.get('CMDB_MODE'):
             abort(404)
         attribute = (request.values.get('attribute') or '').strip()
+        # On refused input the page shows it again with the problems
+        submitted = None
         if request.method == 'POST':
             if is_readonly(current_user) or is_scoped(current_user) \
                     or not current_user.has_right('objects'):
@@ -191,19 +193,33 @@ class CustomAttributeView(RuleModelView):
                 flash('Tick the rules to turn into templates.', 'warning')
                 return redirect(url_for('.to_templates_view', attribute=attribute))
             try:
-                created = to_templates.create_templates(entries)
-            except ValueError as error:
-                flash(f'Nothing created: {error}', 'error')
+                created = to_templates.create_templates(
+                    entries, request.form.getlist('accept'))
+            except to_templates.TemplateProblems as error:
+                flash('Nothing created, see the marked rules.', 'error')
+                submitted = (selected, error.problems)
+            else:
+                # pylint: disable-next=import-outside-toplevel
+                from application.models import host_templates
+                host_templates.start_condition_sync([tpl.id for tpl in created],
+                                                    'Create Templates')
+                invalidate_host_rule_caches()
+                add_changes()
+                flash('Created templates, the rules are disabled: '
+                      + ', '.join(tpl.hostname for tpl in created)
+                      + '. The hosts get them in the background, the result is in the Log.',
+                      'success')
                 return redirect(url_for('.to_templates_view', attribute=attribute))
-            invalidate_host_rule_caches()
-            add_changes()
-            flash('Created templates, the rules are disabled: '
-                  + ', '.join(f'{name} ({hosts} hosts)' for name, hosts in created),
-                  'success')
-            return redirect(url_for('.to_templates_view', attribute=attribute))
         rows, overlap = to_templates.candidates(attribute) if attribute else ([], 0)
         for row in rows:
             row['conditions'] = _render_full_conditions(None, None, row['rule'], None)
+            if submitted:
+                rule_id = str(row['rule'].id)
+                row['name'] = request.form.get(f'name_{rule_id}', row['name'])
+                row['attributes'] = request.form.get(f'attributes_{rule_id}',
+                                                     row['attributes'])
+                row['checked'] = rule_id in submitted[0]
+                row['problem'], row['acceptable'] = submitted[1].get(rule_id, (None, False))
         return self.render('admin/custom_attribute_to_templates.html',
                            attributes=to_templates.attribute_names(),
                            attribute=attribute, rows=rows, overlap=overlap,

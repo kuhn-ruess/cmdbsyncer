@@ -110,7 +110,6 @@ from application.models.host_templates import (
     assignable_templates,
     scope_hosts_to_templates,
     has_conditions,
-    sync_condition_template,
 )
 from application.models.host_label_event import HostLabelEvent
 from application.models.config import Config
@@ -855,6 +854,7 @@ def _process_copy_as_new(label):
     clone.cmdb_templates = list(source.cmdb_templates or [])
     clone.cmdb_condition_typ = source.cmdb_condition_typ
     clone.cmdb_conditions = list(source.cmdb_conditions or [])
+    clone.cmdb_condition_blocks = list(source.cmdb_condition_blocks or [])
     clone.cmdb_templates_by_condition = list(source.cmdb_templates_by_condition or [])
     clone.lifecycle_state = source.lifecycle_state or 'active'
     clone.last_import_sync = datetime.utcnow()
@@ -1070,6 +1070,29 @@ class _LifecycleBulkActionsMixin:
 #           <div class="form-row">…key…  :  …value…</div>
 #     …
 #     <a id="cmdb_fields-button" class="btn btn-primary">Add</a>
+# An OR between the condition blocks of a template, also for blocks
+# added without a reload. currentColor keeps it readable in every theme.
+TEMPLATE_BLOCKS_FORM_CSS = '''
+<style>
+#cmdb_condition_blocks > .inline-field-list > .inline-field { position: relative; }
+#cmdb_condition_blocks > .inline-field-list > .inline-field + .inline-field {
+    margin-top: 2.75rem;
+}
+#cmdb_condition_blocks > .inline-field-list > .inline-field + .inline-field::before {
+    content: 'OR';
+    position: absolute;
+    top: -2.25rem;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 0 .9rem;
+    border: 1px solid currentColor;
+    border-radius: 1rem;
+    font-weight: bold;
+    line-height: 1.6rem;
+}
+</style>
+'''
+
 CMDB_FIELDS_FORM_CSS = '''
 <style>
 /* The FieldSet already names the section. */
@@ -1247,7 +1270,7 @@ class ObjectModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-ancestor
 
     # Only templates are assigned by conditions, see TemplateModelView
     form_excluded_columns = ('cmdb_match', 'cmdb_condition_typ', 'cmdb_conditions',
-                             'cmdb_templates_by_condition')
+                             'cmdb_condition_blocks', 'cmdb_templates_by_condition')
     form_args = {
         "hostname": {
             "label": 'Object Name'
@@ -1561,56 +1584,64 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
             # Goes over all hosts matching the template, not just their own
             flash('Not available for a user limited to accounts or templates.', 'error')
             return redirect(request.referrer or url_for('.index_view'))
-        added, removed = 0, 0
+        # pylint: disable-next=import-outside-toplevel
+        from application.models import host_templates
+        started = []
         skipped = []
         for template in Host.objects(id__in=ids, object_type='template',
                                      deleted_at__exists=False):
-            if not has_conditions(template):
-                skipped.append(template.hostname)
-                continue
-            result = sync_condition_template(template)
-            added += result[0]
-            removed += result[1]
-        if added or removed:
+            (started if has_conditions(template) else skipped).append(template)
+        if started:
+            host_templates.start_condition_sync([tpl.id for tpl in started],
+                                                'Re-apply conditions')
             add_changes()
-        flash(f'Re-applied conditions: {added} assignment(s) added, {removed} removed.',
-              'success' if added or removed else 'info')
+            flash(f'Re-applying the conditions of {len(started)} template(s) in the '
+                  'background, the result is in the Log.', 'success')
         if skipped:
             flash('No conditions, assignments left untouched: '
-                  + ', '.join(skipped), 'warning')
+                  + ', '.join(tpl.hostname for tpl in skipped), 'warning')
         return redirect(request.referrer or url_for('.index_view'))
 
     form_rules = [
         rules.HTML(CMDB_FIELDS_FORM_CSS),
         rules.Field('hostname'),
         rules.FieldSet(('cmdb_fields',), "CMDB Fields"),
-        rules.FieldSet(('cmdb_condition_typ', 'cmdb_conditions'),
-                       "Assign by Conditions"),
+        rules.HTML(TEMPLATE_BLOCKS_FORM_CSS),
+        rules.FieldSet(('cmdb_condition_blocks',), "Assign by Conditions"),
     ]
-    form_excluded_columns = ('cmdb_match', 'cmdb_templates_by_condition')
+    # The conditions of a template are edited as blocks only, see edit_form
+    form_excluded_columns = ('cmdb_match', 'cmdb_templates_by_condition',
+                             'cmdb_condition_typ', 'cmdb_conditions')
     form_args = {
         **ObjectModelView.form_args,
-        'cmdb_conditions': {'label': 'Conditions'},
+        'cmdb_condition_blocks': {
+            'label': 'Condition Block',
+            'description': "The template goes to every host one of the blocks "
+                           "matches, on every save of the host and of the "
+                           "template, and comes off a host that stops matching. "
+                           "A host it was assigned to by hand keeps it. The "
+                           "conditions see the account, labels and inventory of "
+                           "the host. Without a block the template is only "
+                           "assigned by hand.",
+        },
     }
 
-    def scaffold_form(self):
+    def edit_form(self, obj=None):
         """
-        The condition type offers No conditions first. Set here, the
-        converter would otherwise take the choices of the model field.
+        Conditions stored on the template itself (before blocks existed,
+        or from the CMDB Match Rule) show as the first block, and are
+        saved as one.
         """
         # pylint: disable-next=import-outside-toplevel
-        from application.modules.rule.models import rule_types
-        form_class = super().scaffold_form()
-        form_class.cmdb_condition_typ = SelectField(
-            'Condition Type',
-            choices=[('', 'No conditions')] + list(rule_types),
-            validators=[Optional()],
-            description="With conditions the template goes to every host "
-                        "they match, on every save of the host and of the "
-                        "template, and comes off a host that stops matching. "
-                        "A host it was assigned to by hand keeps it. They "
-                        "see the account, labels and inventory of the host.")
-        return form_class
+        from application.models.host import TemplateConditionBlock
+        if obj is not None and obj.cmdb_condition_typ:
+            obj.cmdb_condition_blocks = [TemplateConditionBlock(
+                condition_typ=obj.cmdb_condition_typ,
+                conditions=list(obj.cmdb_conditions or []))] \
+                + list(obj.cmdb_condition_blocks or [])
+            obj.cmdb_condition_typ = None
+            obj.cmdb_conditions = []
+        return super().edit_form(obj)
 
     column_exclude_list = [
         'source_account_id',
@@ -1647,6 +1678,7 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
         'cmdb_match',
         'cmdb_templates_by_condition',
         'cmdb_condition_typ',
+        'cmdb_condition_blocks',
     ]
     column_formatters = {
         **ObjectModelView.column_formatters,
@@ -1670,7 +1702,14 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
         from application.modules.rule.views import form_subdocuments_template
         self.form_subdocuments = {
             **ObjectModelView.form_subdocuments,
-            'cmdb_conditions': form_subdocuments_template['conditions'],
+            'cmdb_condition_blocks': {'form_subdocuments': {'': {
+                'form_args': {
+                    'condition_typ': {'label': 'Condition Type'},
+                },
+                'form_subdocuments': {
+                    'conditions': form_subdocuments_template['conditions'],
+                },
+            }}},
         }
         super().__init__(model, **kwargs)
 
@@ -1697,8 +1736,6 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
         # receiver in application.models.host_templates — which hosts
         # carry the template is a separate question, and re-matching is
         # never implicit.
-        # No conditions is stored as None, the model takes only the rule types
-        model.cmdb_condition_typ = model.cmdb_condition_typ or None
         if not is_created and not has_conditions(model):
             flash('Template saved. Which hosts carry it stays as it is — '
                   'use "Re-apply to matching hosts" in the template list '
@@ -1708,9 +1745,11 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
         """A template with conditions goes to the hosts they match now."""
         super().after_model_change(form, model, is_created)
         if has_conditions(model):
-            added, removed = sync_condition_template(model)
-            flash(f'Template assigned by its conditions: {added} host(s) '
-                  f'added, {removed} removed.', 'info')
+            # pylint: disable-next=import-outside-toplevel
+            from application.models import host_templates
+            host_templates.start_condition_sync([model.id], 'Template saved')
+            flash('The hosts matching the conditions get the template in the '
+                  'background, the result is in the Log.', 'info')
 
 
 class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-methods,too-many-ancestors,too-many-instance-attributes
@@ -1940,7 +1979,7 @@ class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-met
 
     # Only templates are assigned by conditions, see TemplateModelView
     form_excluded_columns = ('cmdb_match', 'cmdb_condition_typ', 'cmdb_conditions',
-                             'cmdb_templates_by_condition')
+                             'cmdb_condition_blocks', 'cmdb_templates_by_condition')
     form_args = {
         'cmdb_templates': {
             'label': 'Assigned Templates',
