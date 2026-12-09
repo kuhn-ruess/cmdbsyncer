@@ -2,6 +2,7 @@
 CronJobs
 """
 import os
+import signal
 from datetime import datetime, timedelta
 import click
 from mongoengine.errors import DoesNotExist
@@ -42,6 +43,37 @@ def _run_task(task, config=None):
         cron_register[task.command]()
     if (failure := take_task_failure()) is not None:
         raise failure
+
+
+class GroupTimeout(BaseException):
+    """
+    The group ran longer than its maximum runtime. A BaseException, so the
+    broad ``except Exception`` of a job can't swallow it.
+    """
+
+
+# Seconds per minute of the maximum runtime, a module value for the tests
+SECONDS_PER_MINUTE = 60
+
+
+def _raise_timeout(_signum, _frame):
+    raise GroupTimeout()
+
+
+def _start_timer(job):
+    """
+    Raise GroupTimeout in the running task once the group's maximum runtime
+    is over. A task blocked on a dead connection is interrupted that way,
+    and the remaining groups still run.
+    """
+    if not job.max_runtime_minutes:
+        return
+    signal.signal(signal.SIGALRM, _raise_timeout)
+    signal.setitimer(signal.ITIMER_REAL, job.max_runtime_minutes * SECONDS_PER_MINUTE)
+
+
+def _stop_timer():
+    signal.setitimer(signal.ITIMER_REAL, 0)
 
 
 def _pid_reused(stats):
@@ -253,6 +285,7 @@ def jobs():  # pylint: disable=too-many-branches,too-many-statements
 
         group_failure = False
         try:
+            _start_timer(job)
             for run_config, task in [(config, task) for config in run_configs
                                      for task in job.jobs]:
                 now = datetime.now()
@@ -278,6 +311,13 @@ def jobs():  # pylint: disable=too-many-branches,too-many-statements
                         # Preserve original behaviour: first failure stops
                         # the remaining tasks in this group.
                         break
+        except GroupTimeout:
+            group_failure = True
+            stats.failure = True
+            stats.last_message = (f"{datetime.now()}: Aborted after the maximum "
+                                  f"runtime of {job.max_runtime_minutes} minutes")
+            stats.all_messages += f"{stats.last_message}\n"
+            print(f"{CC.FAIL}{stats.last_message}{CC.ENDC}")
         except KeyboardInterrupt as exp:
             group_failure = True
             stats.failure = True
@@ -287,6 +327,7 @@ def jobs():  # pylint: disable=too-many-branches,too-many-statements
                     details=[('Group', job.name), ('Exception', exp)])
             raise
         finally:
+            _stop_timer()
             stats.last_ended = datetime.now()
             if not group_failure:
                 stats.last_success_at = stats.last_ended

@@ -163,6 +163,8 @@ class CronGroup(db.Document):
     # is a full run and covers them
     run_once_configs = db.ListField(field=db.DictField())
     continue_on_error = db.BooleanField(default=False)
+    # Empty means no limit
+    max_runtime_minutes = db.IntField(min_value=1)
     webhook_enabled = db.BooleanField(default=False)
     # Plaintext is shown to the operator exactly once after generate /
     # regenerate; the DB only carries the SHA-256 hex digest so a leaked

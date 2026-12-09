@@ -224,6 +224,10 @@ class CronGroupView(DefaultModelView):
             'description': "Minutes between two runs. Only used with the "
                            "interval Custom interval in minutes.",
         },
+        'max_runtime_minutes': {
+            'description': "A run taking longer is aborted and counts as "
+                           "failed, the other groups run on. Empty means no limit.",
+        },
     }
 
     edit_template = 'admin/crongroup_edit.html'
@@ -246,7 +250,8 @@ class CronGroupView(DefaultModelView):
         section('3', 'out', 'Jobs',
                 'Ordered list of tasks that run as part of this group.',
                 [rules.Field('jobs'),
-                 rules.Field('continue_on_error')]),
+                 rules.Field('continue_on_error'),
+                 rules.Field('max_runtime_minutes')]),
         section('4', 'aux', 'Webhook Trigger',
                 'External systems can trigger this group via HTTPS POST. '
                 'A token is auto-generated on first enable and shown ONCE '
