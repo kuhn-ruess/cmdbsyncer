@@ -1707,7 +1707,25 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
                 + list(obj.cmdb_condition_blocks or [])
             obj.cmdb_condition_typ = None
             obj.cmdb_conditions = []
-        return super().edit_form(obj)
+        return self._with_merge_hint(super().edit_form(obj))
+
+    def create_form(self, obj=None):
+        """The form of a new template, see _with_merge_hint"""
+        return self._with_merge_hint(super().create_form(obj))
+
+    @staticmethod
+    def _with_merge_hint(form):
+        """
+        Point from the priority to the System Config, where attributes are
+        set to collect the values of every template instead.
+        """
+        if hasattr(form, 'template_priority'):
+            form.template_priority.description = Markup(
+                f"{escape(form.template_priority.description)} To collect the "
+                f"values of every template, comma separated, add the attribute "
+                f"to <a href=\"{url_for('config.index_view')}\">Merged "
+                f"attributes in the System Config</a>.")
+        return form
 
     column_exclude_list = [
         'source_account_id',
