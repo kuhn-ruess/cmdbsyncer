@@ -1,0 +1,28 @@
+{# Templates by column value, see static/js/template_value_map.js #}
+{% macro template_value_map(columns, all_values, templates_from, help,
+                            column='', split=False, chosen='{}') -%}
+<div class="form-group template-value-map" data-templates-from="{{ templates_from }}"
+     data-values='{{ all_values|tojson }}'>
+    <label for="tvmColumn">Templates by column value (optional)</label>
+    <select class="form-control tvm-column" id="tvmColumn" name="template_column">
+        <option value="">None</option>
+        {% for col in columns %}
+        <option value="{{ col }}" {% if col == column %}selected{% endif %}>
+            {{ col if col else '(empty column name)' }}</option>
+        {% endfor %}
+    </select>
+    <div class="form-check mt-1">
+        <input type="checkbox" class="form-check-input tvm-split" id="tvmSplit"
+               name="template_split" value="1" {% if split %}checked{% endif %}>
+        <label class="form-check-label" for="tvmSplit">
+            The column holds comma separated values
+        </label>
+    </div>
+    <input type="hidden" name="template_map" class="tvm-map" value="{{ chosen }}">
+    <table class="table table-sm table-bordered mt-2 d-none tvm-table">
+        <thead><tr><th>Value</th><th>Template</th></tr></thead>
+        <tbody></tbody>
+    </table>
+    <small class="form-text text-muted">{{ help }}</small>
+</div>
+{%- endmacro %}

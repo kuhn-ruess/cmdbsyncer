@@ -27,20 +27,44 @@ def _csv_delimiter(lines):
     return None
 
 
-def _csv_hostnames(lines, delimiter):
+def _csv_table(lines, delimiter):
     """
-    The hostname column of CSV lines: the column under a header like
-    ``hostname`` (the header row is skipped), else the first one.
+    CSV lines as ``(columns, rows, hostname column)``: the column under a
+    header like ``hostname``, its header row skipped. Without such a header
+    the first column holds the hostnames and the columns are numbered.
     """
     rows = list(csv.reader(io.StringIO('\n'.join(lines)), delimiter=delimiter))
-    header = [cell.strip().lower() for cell in rows[0]]
-    column = next((header.index(name) for name in _HOSTNAME_HEADERS
-                   if name in header), None)
+    header = [cell.strip() for cell in rows[0]]
+    lowered = [cell.lower() for cell in header]
+    column = next((lowered.index(name) for name in _HOSTNAME_HEADERS
+                   if name in lowered), None)
     if column is None:
+        header = [str(pos + 1) for pos in range(max(len(row) for row in rows))]
         column, start = 0, 0
     else:
         start = 1
-    return [row[column].strip() for row in rows[start:] if column < len(row)]
+    table = [{name: row[pos].strip() if pos < len(row) else ''
+              for pos, name in enumerate(header)} for row in rows[start:]]
+    return header, table, header[column]
+
+
+def _clean(text):
+    """
+    Drop invisible format characters: chat clients like Skype copy
+    zero-width spaces, word joiners or direction marks along with the
+    names, and a name carrying one matches no host.
+    """
+    return ''.join(char for char in text if unicodedata.category(char) != 'Cf')
+
+
+def pasted_table(text):
+    """
+    Pasted CSV as ``(columns, rows, hostname column)``, each row a dict of
+    column to cell. None when the text is a plain host list.
+    """
+    lines = [line for line in _clean(text or '').splitlines() if line.strip()]
+    delimiter = _csv_delimiter(lines)
+    return _csv_table(lines, delimiter) if delimiter else None
 
 
 def split_pasted_hostnames(text):
@@ -53,13 +77,12 @@ def split_pasted_hostnames(text):
 
     Invisible format characters are dropped first: chat clients like Skype
     copy zero-width spaces, word joiners or direction marks along with the
-    names, and a name carrying one matches no host.
+    names, see _clean().
     """
-    if not text:
-        return []
-    text = ''.join(char for char in text if unicodedata.category(char) != 'Cf')
-    lines = [line for line in text.splitlines() if line.strip()]
-    delimiter = _csv_delimiter(lines)
-    names = (_csv_hostnames(lines, delimiter) if delimiter
-             else _SPLIT.split(text))
+    table = pasted_table(text)
+    if table:
+        _columns, rows, column = table
+        names = [row[column] for row in rows]
+    else:
+        names = _SPLIT.split(_clean(text or ''))
     return list(dict.fromkeys(name for name in names if name))

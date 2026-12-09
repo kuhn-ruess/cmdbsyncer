@@ -434,15 +434,15 @@ _label_history.label_history_retention_seconds = MagicMock(
 
 
 # --- Secret Store helpers ---------------------------------------------------
-# The host view imports the import-file and access helpers; they need the
-# real models, which the stubbed package cannot offer. The Secret Store is
-# tested against the real app in tests/test_secret_store_scope.py.
+# The host view imports the import-file and access helpers; they need the real models, which
+# the stub can't offer. The Secret Store is tested on the real app (test_secret_store_scope).
 
 _host_import_file = _stub_package("application.helpers.host_import_file")
-for _name in ("is_yaml_filename", "key_value_rows", "looks_like_yaml",
-              "rows_columns", "set_column_templates", "split_secrets",
-              "store_row_secrets", "suggested_secret_columns", "yaml_rows"):
+for _name in ("column_values", "is_yaml_filename", "key_value_rows", "looks_like_yaml",
+              "rows_columns", "set_column_templates", "split_secrets", "store_row_secrets",
+              "suggested_secret_columns", "yaml_rows"):
     setattr(_host_import_file, _name, MagicMock(name=f"stub.{_name}"))
+_host_import_file.ROW_TEMPLATE_KEY = '__template__'
 _host_secrets = _stub_package("application.views.host_secrets")
 _host_secrets.render_host_secrets = MagicMock(name="stub.render_host_secrets")
 _secret_access = _stub_package("application.helpers.secret_access")

@@ -1,5 +1,6 @@
 {% extends 'admin/master.html' %}
 {% import 'admin/_data_quality_nav.html' as dq with context %}
+{% import 'admin/_template_value_map.html' as tvm %}
 
 {% macro host_list(title, names, badge) -%}
     {% if names %}
@@ -7,7 +8,11 @@
         {{ title }} <span class="badge badge-{{ badge }}">{{ names | length }}</span>
     </h6>
     <div style="max-height: 220px; overflow-y: auto;">
-        {% for name in names %}<code class="mr-2">{{ name }}</code>{% endfor %}
+        {% for entry in names %}
+        {% if entry is string %}<code class="mr-2">{{ entry }}</code>
+        {% else %}<span class="mr-3"><code>{{ entry[0] }}</code>
+            <span class="text-muted">{{ entry[1] | join(', ') }}</span></span>{% endif %}
+        {% endfor %}
     </div>
     {% endif %}
 {%- endmacro %}
@@ -15,7 +20,7 @@
 {% block body %}
 {% set assign = form.mode == 'assign' %}
 <div class="container-fluid" style="margin-top: 1rem;">
-    {{ dq.dq_nav('templates', 'Assign a CMDB template to pasted hostnames or remove it from them, or give templates to the hosts that have none. Other templates of a host stay.') }}
+    {{ dq.dq_nav('templates', 'Assign CMDB templates to pasted hostnames or remove them, or give templates to the hosts that have none. Other templates of a host stay.') }}
 
     <form method="POST" action="{{ url_for('.host_templates') }}" class="app-card"
           style="padding: 1rem; margin-bottom: 1rem;">
@@ -24,28 +29,40 @@
             <label for="hostnames">Hostnames</label>
             <textarea class="form-control" id="hostnames" name="hostnames" rows="6"
                       placeholder="one per line, or comma-separated" required>{{ form.hostnames }}</textarea>
+            <small class="form-text text-muted">
+                Pasted CSV (separated by semicolons or tabs, with a column named hostname)
+                lets you pick templates by the values of another column after
+                Show affected hosts.
+            </small>
         </div>
         <div class="form-group">
-            <label for="template_id">CMDB template</label>
-            <select class="form-control" id="template_id" name="template_id" required>
-                <option value="">— select template —</option>
+            <label for="template_id">CMDB templates</label>
+            <select class="form-control" id="template_id" name="template_id" multiple size="5">
                 {% for tpl in templates %}
-                <option value="{{ tpl.id }}" {% if tpl.id|string == form.template_id %}selected{% endif %}>
+                <option value="{{ tpl.id }}" {% if tpl.id|string in form.template_ids %}selected{% endif %}>
                     {{ tpl.hostname }}
                 </option>
                 {% endfor %}
             </select>
+            <small class="form-text text-muted">Ctrl or Cmd click selects several.</small>
         </div>
+        {% if columns %}
+        {{ tvm.template_value_map(columns, all_values, '#template_id',
+            'Pick a template for every value of the column. A template with a '
+            'similar name is preselected. A host gets the templates of all its '
+            'values in addition to the templates above.',
+            form.template_column, form.template_split, form.template_map or '{}') }}
+        {% endif %}
         <div class="form-group">
             <div class="form-check form-check-inline">
                 <input class="form-check-input" type="radio" name="mode" id="mode_assign"
                        value="assign" {% if assign %}checked{% endif %}>
-                <label class="form-check-label" for="mode_assign">Assign template</label>
+                <label class="form-check-label" for="mode_assign">Assign templates</label>
             </div>
             <div class="form-check form-check-inline">
                 <input class="form-check-input" type="radio" name="mode" id="mode_remove"
                        value="remove" {% if not assign %}checked{% endif %}>
-                <label class="form-check-label" for="mode_remove">Remove template</label>
+                <label class="form-check-label" for="mode_remove">Remove templates</label>
             </div>
         </div>
         <button type="submit" class="btn btn-primary">
@@ -56,28 +73,34 @@
     {% if result %}
     <div class="app-card" style="padding: 1rem; margin-bottom: 1rem;">
         {% if assign %}
-        {{ host_list('Get the template', result.changed, 'success') }}
-        {{ host_list('Already carry the template', result.unchanged, 'secondary') }}
+        {{ host_list('Get templates', result.changed, 'success') }}
+        {{ host_list('Already carry the templates', result.unchanged, 'secondary') }}
         {% else %}
-        {{ host_list('Template is removed from', result.changed, 'danger') }}
-        {{ host_list('Do not carry the template', result.unchanged, 'secondary') }}
+        {{ host_list('Templates are removed from', result.changed, 'danger') }}
+        {{ host_list('Do not carry the templates', result.unchanged, 'secondary') }}
         {% endif %}
+        {{ host_list('No template picked', result.no_template, 'secondary') }}
         {{ host_list('Not found', result.missing, 'warning') }}
         {% if result.changed and current_user.has_right('host') %}
         <form method="POST" action="{{ url_for('.host_templates') }}"
               style="margin-top: 1rem;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <input type="hidden" name="hostnames" value="{{ form.hostnames }}"/>
-            <input type="hidden" name="template_id" value="{{ form.template_id }}"/>
+            {% for tid in form.template_ids %}
+            <input type="hidden" name="template_id" value="{{ tid }}"/>
+            {% endfor %}
+            <input type="hidden" name="template_column" value="{{ form.template_column }}"/>
+            <input type="hidden" name="template_split" value="{{ '1' if form.template_split else '' }}"/>
+            <input type="hidden" name="template_map" value="{{ form.template_map }}"/>
             <input type="hidden" name="mode" value="{{ form.mode }}"/>
             <input type="hidden" name="apply" value="1"/>
             {% if assign %}
             <button type="submit" class="btn btn-primary">
-                <i class="fa fa-tags"></i> Assign template to {{ result.changed | length }} host(s)
+                <i class="fa fa-tags"></i> Assign templates to {{ result.changed | length }} host(s)
             </button>
             {% else %}
             <button type="submit" class="btn btn-danger">
-                <i class="fa fa-times"></i> Remove template from {{ result.changed | length }} host(s)
+                <i class="fa fa-times"></i> Remove templates from {{ result.changed | length }} host(s)
             </button>
             {% endif %}
         </form>

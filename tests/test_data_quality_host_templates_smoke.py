@@ -7,6 +7,7 @@ import unittest
 from tests.web_smoke_helpers import HAVE_MONGOMOCK, SKIP_REASON, run_against_app
 
 SNIPPET = '''
+import json
 from datetime import datetime
 from application.models.host import Host
 
@@ -43,7 +44,7 @@ pasted = 'srv01\\u200b , srv02\\xa0\\nsrv03\\u2060 srv04 srv99'
 form = {'hostnames': pasted, 'template_id': str(tpl_b.id), 'mode': 'remove'}
 page = check(url, 200, method='post', data={**form, 'csrf_token': csrf(url)}
              ).get_data(as_text=True)
-if 'Remove template from 2 host(s)' not in page:
+if 'Remove templates from 2 host(s)' not in page:
     fail('remove preview wrong')
 eq(names('srv01'), ['tpl_a', 'tpl_b'], 'srv01 after preview')
 check(url, 302, method='post', data={**form, 'apply': '1', 'csrf_token': csrf(url)})
@@ -55,7 +56,7 @@ eq(names('srv04'), ['tpl_b'], 'archived srv04 after remove')
 form = {'hostnames': pasted, 'template_id': str(tpl_a.id), 'mode': 'assign'}
 page = check(url, 200, method='post', data={**form, 'csrf_token': csrf(url)}
              ).get_data(as_text=True)
-if 'Assign template to 2 host(s)' not in page:
+if 'Assign templates to 2 host(s)' not in page:
     fail('assign preview wrong')
 check(url, 302, method='post', data={**form, 'apply': '1', 'csrf_token': csrf(url)})
 eq(names('srv01'), ['tpl_a'], 'srv01 after assign')
@@ -84,6 +85,30 @@ check(url, 302, method='post', data={
     'apply': '1', 'csrf_token': csrf(url)})
 eq((names('srv06'), names('srv07'), names('srv08')), (['tpl_b'], ['tpl_b'], []),
    'templates from pasted CSV')
+
+# Templates by column value, as in the host import: a host gets the
+# templates of its values ahead of the picked ones, several at once
+tpl_c = make('tpl_c', 'template')
+for name in ('srv10', 'srv11', 'srv12'):
+    make(name)
+csv_paste = 'hostname;area\\nsrv10;area-a,area-b\\nsrv11;area-a\\nsrv12;other'
+# Pasted CSV without a template yet: the page offers its columns
+page = check(url, 200, method='post', data={
+    'hostnames': csv_paste, 'mode': 'assign', 'csrf_token': csrf(url)}).get_data(as_text=True)
+if 'value="area"' not in page:
+    fail('columns of pasted CSV not offered')
+form = {'hostnames': csv_paste, 'mode': 'assign',
+        'template_id': [str(tpl_a.id), str(tpl_c.id)],
+        'template_column': 'area', 'template_split': '1',
+        'template_map': json.dumps({'area-a': str(tpl_b.id), 'area-b': str(tpl_c.id)})}
+page = check(url, 200, method='post', data={**form, 'csrf_token': csrf(url)}
+             ).get_data(as_text=True)
+if 'Assign templates to 3 host(s)' not in page or 'value="area"' not in page:
+    fail('column preview wrong')
+check(url, 302, method='post', data={**form, 'apply': '1', 'csrf_token': csrf(url)})
+eq((names('srv10'), names('srv11'), names('srv12')),
+   (['tpl_b', 'tpl_c', 'tpl_a'], ['tpl_b', 'tpl_a', 'tpl_c'], ['tpl_a', 'tpl_c']),
+   'templates by column value ahead of the picked ones')
 print('HOST_TEMPLATES_OK')
 '''
 

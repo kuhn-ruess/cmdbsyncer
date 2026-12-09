@@ -198,22 +198,28 @@ def rows_columns(rows):
     return columns, data_rows
 
 
+# Key the editable import preview uses to hand over the template ids of a row
+ROW_TEMPLATE_KEY = '__template__'
+
+
 def column_values(value, split):
     """The values of one cell: comma separated ones apart with ``split``."""
     parts = str(value or '').split(',') if split else [str(value or '')]
     return [part.strip() for part in parts if part.strip()]
 
 
-def set_column_templates(rows, column, split, template_map, row_key):
+def set_column_templates(rows, column, split, template_map, defaults=()):
     """
-    Give every row without own templates (under ``row_key``) the template
-    ids ``template_map`` names for the values of its ``column``. A row whose
-    values map to nothing keeps no entry, so it gets the default templates.
+    Give every row without own templates (under ROW_TEMPLATE_KEY) the template
+    ids ``template_map`` names for the values of its ``column``, followed by
+    the ``defaults`` every host gets: the more specific template comes first
+    and so wins between templates of the same priority. A row whose values
+    map to nothing keeps no entry, so it gets the default templates alone.
     """
     if not column or not template_map:
         return
     for row in rows:
-        if row.get(row_key):
+        if row.get(ROW_TEMPLATE_KEY):
             continue
         ids = []
         for value in column_values(row.get(column), split):
@@ -221,7 +227,7 @@ def set_column_templates(rows, column, split, template_map, row_key):
             if template_id and template_id not in ids:
                 ids.append(template_id)
         if ids:
-            row[row_key] = ids
+            row[ROW_TEMPLATE_KEY] = ids + [tid for tid in defaults if tid not in ids]
 
 
 def suggested_secret_columns(columns, hostname_column):

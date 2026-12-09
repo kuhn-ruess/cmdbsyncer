@@ -48,7 +48,7 @@ from application.helpers.shadow_data import shadow_view, shadow_diff
 from application.helpers.sates import add_changes
 from application.helpers.label_history import label_history_enabled
 from application.helpers.host_import_file import (
-    is_yaml_filename, key_value_rows, looks_like_yaml, rows_columns,
+    ROW_TEMPLATE_KEY, is_yaml_filename, key_value_rows, looks_like_yaml, rows_columns,
     set_column_templates, split_secrets, store_row_secrets,
     suggested_secret_columns, yaml_rows,
 )
@@ -241,9 +241,6 @@ def _import_account(name):
 # Rows up to this count are shown as an editable table in the import
 # preview; a bigger import is previewed read only (first rows only).
 EDITABLE_PREVIEW_ROWS = 500
-
-# Key the editable preview uses to hand over a per-row template id.
-ROW_TEMPLATE_KEY = '__template__'
 
 
 # Fields that only make sense when the syncer is in CMDB mode. Stripped
@@ -3817,7 +3814,7 @@ Impact Chain.
             set_column_templates(
                 rows, request.form.get('template_column') or '',
                 request.form.get('template_split') == '1', template_map,
-                ROW_TEMPLATE_KEY)
+                request.form.getlist('template_id'))
         self._run_bulk_host_create(
             rows, request.form.getlist('template_id'),
             hostname_key=hostname_column,

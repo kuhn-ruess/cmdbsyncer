@@ -40,8 +40,8 @@ check('/admin/host/csv_import_run', 302, method='post', data={
     'template_column': 'area', 'template_split': '1',
     'template_map': json.dumps({'area-a': str(tpl_a.id), 'area-b': str(tpl_b.id)}),
 })
-eq(names('srv01'), ['tpl_area_a'], 'existing host')
-eq(names('srv02'), ['tpl_area_a', 'tpl_area_b'], 'new host with two values')
+eq(names('srv01'), ['tpl_area_a', 'tpl_default'], 'existing host')
+eq(names('srv02'), ['tpl_area_a', 'tpl_area_b', 'tpl_default'], 'new host with two values')
 eq(names('srv03'), ['tpl_default'], 'value without template')
 print('COLUMN_TEMPLATES_OK')
 '''

@@ -11,6 +11,7 @@ offered per section so findings can be handed off to ticketing.
 """
 import csv
 import io
+import json
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 import re
@@ -22,7 +23,8 @@ from mongoengine import Q
 
 from application import app
 from application.docu_links import docu_links
-from application.helpers.pasted_hostnames import split_pasted_hostnames
+from application.helpers.host_import_file import column_values
+from application.helpers.pasted_hostnames import pasted_table, split_pasted_hostnames
 from application.models.account import Account
 from application.models.host import Host
 
@@ -328,6 +330,85 @@ def _change_templates(mode, template, names, apply):
     }
 
 
+def _host_name(name):
+    """A pasted hostname as the import stores it."""
+    return name.lower() if app.config.get('LOWERCASE_HOSTNAMES') else name
+
+
+def _column_templates(form, by_id):
+    """
+    ``{hostname: [template]}`` for the rows of pasted CSV whose value in the
+    chosen column has templates, as picked per value on the page.
+    """
+    table = pasted_table(form['hostnames'])
+    try:
+        value_map = json.loads(form['template_map'] or '{}')
+    except ValueError:
+        value_map = {}
+    if not table or not form['template_column'] or not isinstance(value_map, dict):
+        return {}
+    _columns, rows, host_column = table
+    found = {}
+    for row in rows:
+        chosen = []
+        for value in column_values(row.get(form['template_column']),
+                                   form['template_split']):
+            template = by_id.get(str(value_map.get(value, '')))
+            if template and template not in chosen:
+                chosen.append(template)
+        if chosen:
+            found[_host_name(row[host_column])] = chosen
+    return found
+
+
+def _templates_per_host(form, templates):
+    """
+    The templates each pasted host gets or loses: the picked ones and, for
+    a host of pasted CSV whose value in the chosen column has templates,
+    those ahead of them, as in the host import.
+    Returns the hostnames in pasted order and ``{hostname: [template]}``.
+    """
+    by_id = {str(tpl.id): tpl for tpl in templates}
+    picked = [by_id[tid] for tid in form['template_ids'] if tid in by_id]
+    names = list(dict.fromkeys(_host_name(name) for name
+                               in split_pasted_hostnames(form['hostnames'])))
+    by_column = _column_templates(form, by_id)
+    # The templates of the column first: the more specific one wins between
+    # templates of the same priority
+    return names, {name: by_column.get(name, []) + [tpl for tpl in picked
+                                                    if tpl not in by_column.get(name, [])]
+                   for name in names}
+
+
+def _change_template_plan(mode, names, plan, apply):
+    """
+    Carry out ``plan`` (see _templates_per_host), only planning unless
+    ``apply``. Returns ``changed`` as (hostname, template names) pairs,
+    ``unchanged`` and ``missing`` hostnames, and ``no_template`` for hosts
+    nothing was picked for.
+    """
+    changed, missing = defaultdict(list), set()
+    # In rounds, the first template of every host first: with the same
+    # priority the template assigned first wins, so the order counts.
+    for position in range(max((len(tpls) for tpls in plan.values()), default=0)):
+        hosts_of = defaultdict(list)
+        for name in names:
+            if position < len(plan[name]):
+                hosts_of[plan[name][position]].append(name)
+        for template, hosts in hosts_of.items():
+            outcome = _change_templates(mode, template, hosts, apply)
+            for name in outcome['changed']:
+                changed[name].append(template.hostname)
+            missing.update(outcome['missing'])
+    return {
+        'changed': [(name, changed[name]) for name in names if name in changed],
+        'unchanged': [name for name in names if plan[name] and name not in changed
+                      and name not in missing],
+        'missing': [name for name in names if name in missing],
+        'no_template': [name for name in names if not plan[name]],
+    }
+
+
 _UNTEMPLATED_LIMIT = 1000
 
 
@@ -528,36 +609,46 @@ class DataQualityView(BaseView):
         from application.views.host import _template_field_queryset
         templates = list(_template_field_queryset().only('hostname'))
         form = {key: request.form.get(key, '')
-                for key in ('hostnames', 'template_id', 'mode')}
+                for key in ('hostnames', 'mode', 'template_column', 'template_map')}
+        form['template_ids'] = request.form.getlist('template_id')
+        form['template_split'] = request.form.get('template_split') == '1'
         if form['mode'] not in _TEMPLATE_MODES:
             form['mode'] = 'assign'
         result = None
         if request.method == 'POST' and request.form.get('untemplated'):
             return self._assign_untemplated(templates)
         if request.method == 'POST':
-            names = split_pasted_hostnames(form['hostnames'])
-            if app.config.get('LOWERCASE_HOSTNAMES'):
-                names = list(dict.fromkeys(name.lower() for name in names))
-            template = next((tpl for tpl in templates
-                             if str(tpl.id) == form['template_id']), None)
-            if not names or not template:
+            names, plan = _templates_per_host(form, templates)
+            if names and not any(plan.values()) and pasted_table(form['hostnames']):
+                # Pasted CSV without a template yet: the page offers its columns
+                return self._render_host_templates(templates, form, None)
+            if not names or not any(plan.values()):
                 flash('Paste hostnames and pick a template', 'error')
                 return redirect(url_for('.host_templates'))
             apply = bool(request.form.get('apply'))
             if apply and not current_user.has_right('host'):
                 flash('You need the Hosts right to change templates.', 'error')
                 return redirect(url_for('.host_templates'))
-            result = _change_templates(form['mode'], template, names, apply)
+            result = _change_template_plan(form['mode'], names, plan, apply)
             if apply:
                 verb = 'Assigned' if form['mode'] == 'assign' else 'Removed'
-                flash(f"{verb} template '{template.hostname}': "
-                      f"{len(result['changed'])} host(s)", 'success')
+                flash(f"{verb} templates: {len(result['changed'])} host(s)", 'success')
                 return redirect(url_for('.host_templates'))
+        return self._render_host_templates(templates, form, result)
+
+    def _render_host_templates(self, templates, form, result):
+        """The Assign Templates page."""
         untemplated, untemplated_total = (_untemplated_hosts()
                                           if request.args.get('untemplated')
                                           else (None, 0))
+        # Pasted CSV offers templates by column value, as the host import
+        table = pasted_table(form['hostnames'])
+        columns = [col for col in table[0] if col != table[2]] if table else []
+        all_values = {col: sorted({row[col] for row in table[1] if row[col]})
+                      for col in columns}
         return self.render('admin/data_quality_host_templates.html',
                            templates=templates, form=form, result=result,
+                           columns=columns, all_values=all_values,
                            untemplated=untemplated, untemplated_total=untemplated_total,
                            untemplated_limit=_UNTEMPLATED_LIMIT)
 
