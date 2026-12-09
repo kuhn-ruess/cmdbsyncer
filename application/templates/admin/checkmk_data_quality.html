@@ -221,13 +221,30 @@
                 <div class="form-group">
                     {{ template_picker() }}
                 </div>
-                <div class="mb-2">
-                    <button type="button" class="btn btn-sm btn-outline-secondary dq-toggle"
-                            data-target=".dq-takeover">Toggle all</button>
+                <div class="form-row align-items-center mb-2">
+                    <div class="col-auto">
+                        <button type="button" class="btn btn-sm btn-outline-secondary dq-toggle"
+                                data-target=".dq-takeover">Toggle all</button>
+                    </div>
+                    {% if not_in_syncer.label_keys %}
+                    <div class="col-auto">
+                        <input type="search" class="form-control form-control-sm"
+                               id="dq_label_filter" placeholder="Filter by label, e.g. os:linux">
+                    </div>
+                    <div class="col-auto">
+                        <select class="form-control form-control-sm" id="dq_label_group">
+                            <option value="">No grouping</option>
+                            {% for key in not_in_syncer.label_keys %}
+                            <option value="{{ key }}">Group by {{ key }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    {% endif %}
                 </div>
-                <div class="mb-3" style="max-height:360px;overflow-y:auto;">
+                <div class="mb-3" id="dq_takeover_list" style="max-height:360px;overflow-y:auto;">
                     {% for host in not_in_syncer.hosts %}
-                    <div class="form-check">
+                    <div class="form-check dq-host-row" data-name="{{ host.name }}"
+                         data-labels="{{ host.labels | tojson | forceescape }}">
                         {% if host.syncer_names %}
                         <input class="form-check-input" type="checkbox"
                                id="take-{{ loop.index }}" disabled>
@@ -244,6 +261,9 @@
                             <code>{{ host.name }}</code>
                         </label>
                         {% endif %}
+                        {% for key, value in host.labels | dictsort %}
+                        <span class="badge badge-light ml-1">{{ key }}:{{ value }}</span>
+                        {% endfor %}
                     </div>
                     {% endfor %}
                 </div>
@@ -618,14 +638,107 @@
         }());
     </script>
     <script>
+        // Label filter and grouping for the hosts the Syncer does not know.
+        (function () {
+            var list = document.getElementById('dq_takeover_list');
+            var filter = document.getElementById('dq_label_filter');
+            var group = document.getElementById('dq_label_group');
+            if (!list || !filter) {
+                return;
+            }
+            var rows = Array.prototype.slice.call(
+                list.querySelectorAll('.dq-host-row'));
+            rows.forEach(function (row) {
+                row.dqLabels = JSON.parse(row.getAttribute('data-labels'));
+            });
+
+            // Every space separated term must be part of one key:value pair.
+            function applyFilter() {
+                var terms = filter.value.trim().toLowerCase().split(/\s+/)
+                    .filter(Boolean);
+                rows.forEach(function (row) {
+                    var pairs = Object.keys(row.dqLabels).map(function (key) {
+                        return (key + ':' + row.dqLabels[key]).toLowerCase();
+                    });
+                    var box = row.querySelector('input');
+                    // A ticked host stays visible, otherwise it would be
+                    // taken over without being on screen.
+                    row.hidden = !(box.checked || terms.every(function (term) {
+                        return pairs.some(function (pair) {
+                            return pair.indexOf(term) !== -1;
+                        });
+                    }));
+                });
+                list.querySelectorAll('.dq-group-head').forEach(function (head) {
+                    var members = rows.filter(function (row) {
+                        return row.dqGroup === head.dqGroup;
+                    });
+                    head.hidden = members.every(function (row) {
+                        return row.hidden;
+                    });
+                });
+            }
+
+            // Hosts without the label come last, under "without <key>".
+            function applyGroup() {
+                var key = group.value;
+                list.querySelectorAll('.dq-group-head').forEach(function (head) {
+                    head.remove();
+                });
+                rows.forEach(function (row) {
+                    row.dqGroup = key && key in row.dqLabels
+                        ? row.dqLabels[key] : null;
+                });
+                var sorted = rows.slice().sort(function (a, b) {
+                    if (key && a.dqGroup !== b.dqGroup) {
+                        if (a.dqGroup === null) { return 1; }
+                        if (b.dqGroup === null) { return -1; }
+                        return a.dqGroup.localeCompare(b.dqGroup);
+                    }
+                    return a.getAttribute('data-name').toLowerCase()
+                        .localeCompare(b.getAttribute('data-name').toLowerCase());
+                });
+                var current;
+                sorted.forEach(function (row, index) {
+                    if (key && (index === 0 || row.dqGroup !== current)) {
+                        current = row.dqGroup;
+                        var head = document.createElement('div');
+                        head.className = 'dq-group-head font-weight-bold mt-2';
+                        head.dqGroup = current;
+                        head.textContent = current === null
+                            ? 'without ' + key : key + ': ' + current;
+                        var count = rows.filter(function (other) {
+                            return other.dqGroup === current;
+                        }).length;
+                        var badge = document.createElement('span');
+                        badge.className = 'badge badge-secondary ml-1';
+                        badge.textContent = count;
+                        head.appendChild(badge);
+                        list.appendChild(head);
+                    }
+                    list.appendChild(row);
+                });
+                applyFilter();
+            }
+
+            filter.addEventListener('input', applyFilter);
+            group.addEventListener('change', applyGroup);
+        }());
+    </script>
+    <script>
         (function () {
             // One handler for every "Toggle all" button; each names the
-            // checkbox class it belongs to via data-target.
+            // checkbox class it belongs to via data-target. Hosts hidden by
+            // a filter are left as they are.
             Array.prototype.forEach.call(
                 document.querySelectorAll('.dq-toggle'), function (toggle) {
                     toggle.addEventListener('click', function () {
-                        var boxes = document.querySelectorAll(
-                            toggle.getAttribute('data-target'));
+                        var boxes = Array.prototype.filter.call(
+                            document.querySelectorAll(
+                                toggle.getAttribute('data-target')),
+                            function (b) {
+                                return !b.closest('[hidden]');
+                            });
                         var anyChecked = Array.prototype.some.call(boxes, function (b) {
                             return b.checked;
                         });

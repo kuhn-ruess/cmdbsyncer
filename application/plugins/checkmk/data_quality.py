@@ -108,10 +108,16 @@ def parse_hostnames_from_csv(text):
     return hostnames
 
 
-def _fetch_monitored_hosts(cmk):
-    """Map every monitored host to its state and contact groups (one API call)."""
+def _fetch_monitored_hosts(cmk, labels=False):
+    """
+    Map every monitored host to its state and contact groups (one API call),
+    with ``labels`` also to its effective host labels.
+    """
     url = "domain-types/host/collections/all"
-    params = {"columns": ['name', 'state', 'contact_groups']}
+    columns = ['name', 'state', 'contact_groups']
+    if labels:
+        columns.append('labels')
+    params = {"columns": columns}
     data, _headers = cmk.request(url, method="GET", params=params)
     result = {}
     for row in data.get('value', []) or []:
@@ -123,6 +129,8 @@ def _fetch_monitored_hosts(cmk):
             'state': ext.get('state'),
             'contact_groups': ext.get('contact_groups') or [],
         }
+        if labels:
+            result[name]['labels'] = ext.get('labels') or {}
     return result
 
 
@@ -372,23 +380,26 @@ def filter_non_fqdn_hostnames(names):
     return hosts
 
 
-def filter_hosts_not_in_syncer(cmk_names, syncer_names, lowercase=False):
+def filter_hosts_not_in_syncer(cmk_hosts, syncer_names, lowercase=False):
     """
-    Pure: the Checkmk hostnames the Syncer has no host for, each as
-    ``{'name': <Checkmk name>, 'syncer_names': [...]}``, sorted
-    case-insensitively. ``syncer_names`` lists the Syncer hosts with the
-    same short name under another domain: those are likely the same host,
-    so taking them over would create a duplicate. ``lowercase`` follows
+    Pure: the Checkmk hosts the Syncer has no host for, each as
+    ``{'name': <Checkmk name>, 'syncer_names': [...], 'labels': {...}}``,
+    sorted case-insensitively. ``cmk_hosts`` maps each Checkmk name to its
+    data as fetched by :func:`_fetch_monitored_hosts`. ``syncer_names``
+    lists the Syncer hosts with the same short name under another domain:
+    those are likely the same host, so taking them over would create a
+    duplicate. ``lowercase`` follows
     LOWERCASE_HOSTNAMES, the Syncer then stores every name lowercased.
     """
     known = set(syncer_names)
     short_index = _short_name_index(known)
     hosts = []
-    for name in cmk_names:
+    for name, data in cmk_hosts.items():
         if (name.lower() if lowercase else name) in known:
             continue
         hosts.append({'name': name,
-                      'syncer_names': short_index.get(_short_name(name), [])})
+                      'syncer_names': short_index.get(_short_name(name), []),
+                      'labels': data.get('labels') or {}})
     hosts.sort(key=lambda host: host['name'].lower())
     return hosts
 
@@ -396,7 +407,8 @@ def filter_hosts_not_in_syncer(cmk_names, syncer_names, lowercase=False):
 def find_hosts_not_in_syncer(account_name):
     """
     Fetch every monitored host of ``account_name`` and return those the
-    Syncer has no host for (see :func:`filter_hosts_not_in_syncer`).
+    Syncer has no host for (see :func:`filter_hosts_not_in_syncer`), with
+    their Checkmk labels and ``label_keys``, the sorted keys of those labels.
     Archived hosts count as known, they can be restored instead.
     """
     # pylint: disable=import-outside-toplevel
@@ -404,9 +416,13 @@ def find_hosts_not_in_syncer(account_name):
     from application.models.host import Host
     syncer_names = list(Host.objects.scalar('hostname'))
     lowercase = app.config['LOWERCASE_HOSTNAMES']
-    return _scan_account(
+    result = _scan_account(
         account_name,
-        lambda names: filter_hosts_not_in_syncer(names, syncer_names, lowercase))
+        lambda hosts: filter_hosts_not_in_syncer(hosts, syncer_names, lowercase),
+        labels=True)
+    result['label_keys'] = sorted({key for host in result['hosts']
+                                   for key in host['labels']})
+    return result
 
 
 def find_uppercase_hosts(account_name):
@@ -427,14 +443,18 @@ def find_non_fqdn_hosts(account_name):
     return _scan_account(account_name, filter_non_fqdn_hostnames)
 
 
-def _scan_account(account_name, name_filter):
-    """Fetch the account's monitored hosts and apply ``name_filter`` to them."""
+def _scan_account(account_name, name_filter, labels=False):
+    """
+    Fetch the account's monitored hosts and apply ``name_filter`` to their
+    names, or with ``labels`` to the host data including labels.
+    """
     # pylint: disable=import-outside-toplevel
     from .cmk2 import CMK2
     cmk = CMK2(account_name)
-    monitored_hosts = _fetch_monitored_hosts(cmk)
+    monitored_hosts = _fetch_monitored_hosts(cmk, labels=labels)
     return {
-        'hosts': name_filter(monitored_hosts.keys()),
+        'hosts': name_filter(monitored_hosts if labels
+                             else monitored_hosts.keys()),
         'total': len(monitored_hosts),
     }
 

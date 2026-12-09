@@ -135,12 +135,14 @@ class TestFilterHostsNotInSyncer(unittest.TestCase):
 
     def test_known_names_and_other_domains(self):
         result = filter_hosts_not_in_syncer(
-            ['SRV01', 'srv02.example.com', 'srv03', 'srv04'],
+            {'SRV01': {}, 'srv02.example.com': {}, 'srv03': {},
+             'srv04': {'labels': {'os': 'linux'}}},
             ['srv01', 'srv02', 'srv03'], lowercase=True)
         # SRV01 is stored lowercased, srv02 exists under another domain
         self.assertEqual(result, [
-            {'name': 'srv02.example.com', 'syncer_names': ['srv02']},
-            {'name': 'srv04', 'syncer_names': []},
+            {'name': 'srv02.example.com', 'syncer_names': ['srv02'],
+             'labels': {}},
+            {'name': 'srv04', 'syncer_names': [], 'labels': {'os': 'linux'}},
         ])
 
 
