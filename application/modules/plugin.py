@@ -26,7 +26,7 @@ from application.helpers.shadow_data import shadow_view_active
 from application.helpers.task_status import task_failed
 from application.models.host_templates import (active_templates,
                                                merge_attribute_values,
-                                               merged_attribute_keys)
+                                               merged_attribute_keys, template_labels)
 from application.modules.debug import ColorCodes
 from application.modules.custom_attributes.models import CustomAttributeRule as \
     CustomAttributeRuleModel
@@ -739,7 +739,7 @@ class Plugin():
         if self.merged_attributes is None:
             self.merged_attributes = merged_attribute_keys()
         for tmpl in templates:
-            for key, value in (tmpl.labels or {}).items():
+            for key, value in template_labels(tmpl).items():
                 if key in attributes and key not in self.merged_attributes:
                     continue
                 if isinstance(value, str) and '{{' in value:

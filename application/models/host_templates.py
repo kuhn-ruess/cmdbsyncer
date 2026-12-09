@@ -81,6 +81,16 @@ def _cached_templates(host, cache):
     return [cache[tid] for tid in template_ids if cache[tid] is not None]
 
 
+def template_labels(template):
+    """
+    The labels of a template, without spaces around keys and values: they
+    come from imports and older forms, and ' group' would be an attribute
+    of its own.
+    """
+    return {str(key).strip(): value.strip() if isinstance(value, str) else value
+            for key, value in (template.labels or {}).items()}
+
+
 def merged_attribute_keys():
     """
     The attribute keys configured as merged in the System Config.

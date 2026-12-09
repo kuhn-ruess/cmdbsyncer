@@ -74,6 +74,15 @@ class TestMergedTemplateAttributes(unittest.TestCase):
             plugin = plain_plugin(merged_attributes=merged)
             return plugin.get_attributes(host, False)['all']
 
+    def test_spaces_around_key_and_value_are_dropped(self):
+        host = _host({}, [_template('a', {' ops ': ' a '}),
+                          _template('b', {'ops': 'b'}),
+                          _template('c', {'env ': ' prod'})])
+        result = self._attributes(host, merged=('ops',))
+
+        self.assertEqual((result['ops'], result['env'], ' ops ' in result),
+                         ('a,b', 'prod', False))
+
     def test_merged_attribute_collects_every_template(self):
         host = _host({}, [_template('a', {'ops': 'a'}),
                                _template('b', {'ops': 'b'}),
