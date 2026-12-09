@@ -546,6 +546,41 @@ class TestOwnership(RenderedTest):
         self.assertIn('CREATE', [entry[0] for entry in self.sync.dry_run_plan])
 
 
+class TestListRule(RenderedTest):
+    """A Service Label rule rendered from a pasted list"""
+
+    def test_rows_label_the_services_of_their_hosts(self):
+        list_outcome = outcome('^{{ service }}$', 'owner', '{{ owner }}',
+                               folder='{{ folder }}')
+        doc = {'name': 'from list', 'outcomes': [list_outcome]}
+        rule = MagicMock(
+            rule_source='list', list_aggregate_by=None,
+            list_source=('hostname;service;owner;folder\n'
+                         'srv01;Port 1;team-a;/a\n'
+                         'srv01;Port 2;team-a;/a\n'
+                         'srv02;Port 1;team-b;/b\n'
+                         ';Port 3;team-c;/c'),
+            outcomes=[list_outcome], **{'to_mongo.return_value': doc})
+        rule.name = 'from list'
+        self.sync.actions = ServiceLabelRule()
+        self.sync.actions.rules = [rule]
+        hosts = MagicMock()
+        hosts.count.return_value = 0
+        hosts.__iter__.return_value = iter([])
+        with patch.object(self.sync, '_export_hosts', return_value=hosts), \
+             patch.object(self.sync, 'request', return_value=({'value': []}, {})), \
+             patch('builtins.print'):
+            self.sync.calculate_rules()
+        rules = [(r['condition']['host_name']['match_on'], r['folder'],
+                  ast.literal_eval(r['value']),
+                  r['condition']['service_description']['match_on'])
+                 for r in self.sync.rulsets_by_type[SERVICE_LABEL_RULESET]]
+        self.assertEqual(sorted(rules), [
+            (['srv01'], '/a', {'owner': 'team-a'}, ['^Port 1$', '^Port 2$']),
+            (['srv02'], '/b', {'owner': 'team-b'}, ['^Port 1$']),
+        ])
+
+
 # The condition as it is entered in the GUI: a service with only one of them.
 ONLY_RAW = r".*\{(?![^}]*friendly)[^}]*raw"
 ONLY_FRIENDLY = r".*\{(?![^}]*raw)[^}]*friendly"

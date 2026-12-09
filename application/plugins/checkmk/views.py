@@ -49,6 +49,7 @@ from application.helpers.get_account import mask_account_secrets
 from application.helpers.syncer_jinja import check_jinja_syntax
 from application.modules.rule.list_source import is_list_rule, rule_uses_list
 from application.modules.rule.list_source_views import (
+    RULE_MAIN_FIELDS,
     ListSourceViewMixin,
     list_source_rule_form,
 )
@@ -2574,7 +2575,7 @@ class CheckmkDowntimeView(ListSourceViewMixin, RuleModelView):  # pylint: disabl
         """ Overwrite """
         return current_user.is_authenticated and current_user.has_right('checkmk')
 
-class CheckmkServiceLabelView(RuleModelView):  # pylint: disable=too-many-ancestors
+class CheckmkServiceLabelView(ListSourceViewMixin, RuleModelView):  # pylint: disable=too-many-ancestors
     """
     Checkmk Service Labels
     """
@@ -2584,7 +2585,10 @@ class CheckmkServiceLabelView(RuleModelView):  # pylint: disable=too-many-ancest
     }
 
     jinja_help_fields = ('label_value', 'label_name', 'folder')
-    jinja_help_note = 'Rendered per service of the host.'
+    jinja_help_note = ('Per host rendered per service of the host. From a '
+                       'pasted list rendered per row with its columns, the '
+                       'Service Pattern included; SERVICE, MATCH and LABELS '
+                       'are not set there.')
     jinja_help_variables = 'SERVICE_LABEL_VARIABLES'
 
     form_rules = [
@@ -2592,8 +2596,30 @@ class CheckmkServiceLabelView(RuleModelView):  # pylint: disable=too-many-ancest
                    f'target="_blank" class="badge badge-light" '
                    f'style="margin-bottom: 8px;">'
                    f'<i class="fa fa-info-circle"></i> Documentation</a>'),
-        *RuleModelView.form_rules,
+        *list_source_rule_form(
+            main_fields=list(RULE_MAIN_FIELDS),
+            creates='service label',
+            help_items=(
+                'The column <code>hostname</code> (or <code>name</code>) names '
+                'the Checkmk host the labels are set on, a row without it sets '
+                'none.',
+                'Every field of an outcome is Jinja, the Service Pattern too: '
+                '<code>^{{ service }}$</code> labels exactly that service.',
+            ),
+            outcome=('Service Labels',
+                     'The labels to set on the services a pattern matches.'),
+        ),
     ]
+
+    list_source_per_outcome = True
+    list_source_template_fields = (
+        ('service_pattern', 'Service Pattern'),
+        ('label_name', 'Label Name'),
+        ('label_value', 'Label Value'),
+        ('folder', 'Folder'),
+    )
+    list_source_placeholder = ('hostname;service;owner\n'
+                               'srv01;Port 1;team-a\nsrv02;Port 2;team-b')
 
     def __init__(self, model, **kwargs):
         """
@@ -2633,12 +2659,19 @@ class CheckmkServiceLabelView(RuleModelView):  # pylint: disable=too-many-ancest
         What could only fail later during the export
         """
         problems = super().rule_import_problems(model)
+        from_list = is_list_rule(model)
         for outcome in model.outcomes:
-            try:
-                re.compile(outcome.service_pattern)
-            except re.error as error:
-                problems.append(f"Service Pattern '{outcome.service_pattern}': {error}")
-            for template in (outcome.label_name, outcome.label_value, outcome.folder):
+            # From a list the pattern is a template, its regex is only known
+            # per row and checked by the export.
+            if not from_list:
+                try:
+                    re.compile(outcome.service_pattern)
+                except re.error as error:
+                    problems.append(f"Service Pattern '{outcome.service_pattern}': {error}")
+            templates = (outcome.label_name, outcome.label_value, outcome.folder)
+            if from_list:
+                templates = (outcome.service_pattern, *templates)
+            for template in templates:
                 if defect := check_jinja_syntax(template or ''):
                     problems.append(f"Jinja in '{template}': {defect}")
         return problems

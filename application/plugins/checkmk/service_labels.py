@@ -19,6 +19,7 @@ import re
 
 from application.helpers.syncer_jinja import render_jinja
 from application.models.host import Host
+from application.modules.rule.list_source import is_list_rule
 from application.plugins.checkmk.cmk_rules import (
     CheckmkRuleSync,
     condition_hosts,
@@ -28,6 +29,9 @@ from application.plugins.checkmk.cmk_rules import (
 from application.plugins.checkmk.inventorize import PER_SERVICE_LABELS_ATTRIBUTE
 
 SERVICE_LABEL_RULESET = 'service_label_rules'
+
+# The fields of an outcome, all rendered per row of a list rule.
+OUTCOME_FIELDS = ('service_pattern', 'label_name', 'label_value', 'folder')
 
 # What an outcome whose pattern hits makes of a service.
 LABEL_SET = 'set'
@@ -309,10 +313,41 @@ class CheckmkServiceLabelSync(CheckmkRuleSync):
         """
         self.rulsets_by_type.setdefault(SERVICE_LABEL_RULESET, [])
         self.read_labels_in_checkmk()
-        # The outcomes of all enabled rules, whatever their conditions say.
+        # The outcomes of all enabled host rules, whatever their conditions say.
         self.every_outcome = [dict(outcome) for rule in self.actions.rules  # pylint: disable=no-member
+                              if not is_list_rule(rule)
                               for outcome in rule.to_mongo().get('outcomes', [])]
         super().calculate_rules(use_cache)
+        self.calculate_list_rows()
+
+    def rendered_row_outcomes(self, row):
+        """
+        The outcomes of one list row with every field rendered from its
+        columns, the Service Pattern included. An outcome whose pattern
+        renders empty sets nothing.
+        """
+        context = row.attributes['all']
+        rendered = []
+        for outcome in row.outcomes.get('default', []):
+            fields = {field: self._render(outcome.get(field) or '', context, row.name)
+                      for field in OUTCOME_FIELDS}
+            if fields['service_pattern']:
+                rendered.append(fields)
+        return rendered
+
+    def calculate_list_rows(self):
+        """
+        The rules of the list rules: a row sets its labels on the host its
+        ``hostname`` column names. The rows of one host are taken together
+        like the outcomes of a host rule, so per service and label the first
+        row with a value wins.
+        """
+        by_host = {}
+        for row in self.list_rows(named=True):
+            by_host.setdefault(row.name, []).extend(self.rendered_row_outcomes(row))
+        for hostname, outcomes in by_host.items():
+            for rule in self.rules_of_host(outcomes, {'HOSTNAME': hostname}):
+                self._collect_rule(SERVICE_LABEL_RULESET, rule)
 
     def _calculate_host(self, db_host, host_actions, attributes):
         """

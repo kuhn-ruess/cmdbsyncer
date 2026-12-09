@@ -1236,12 +1236,15 @@ class ServiceLabelOutcome(db.EmbeddedDocument):
     }
 
 
-class CheckmkServiceLabelRule(db.Document):
+class CheckmkServiceLabelRule(ListSourceMixin, db.Document):
     """
     Service Label Rule
     """
     name = db.StringField(required=True, unique=True)
     documentation = db.StringField()
+
+    # Per host or from a pasted list, see ``list_source_fields``.
+    rule_source, list_source = list_source_fields()
 
     condition_typ, conditions, render_full_conditions = condition_fields()
 
