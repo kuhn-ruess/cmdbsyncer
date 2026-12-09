@@ -5,6 +5,7 @@ from application import log
 from application.plugins.checkmk.cmk2 import CMK2, CmkException
 from application.modules.debug import ColorCodes
 from application.models.host import Host
+from application.models.host_change_log import log_push
 from application.models.host_templates import (
     get_template,
     assign_template_by_hostname,
@@ -911,7 +912,8 @@ def reset_folderpool(pool):
     """
     hosts = Host.objects(folder=pool.folder_name)
     count = hosts.count()
-    hosts.update(unset__folder=1, set__cache={})
+    hosts.update(unset__folder=1, set__cache={},
+                 __raw__=log_push(f"Folder: {pool.folder_name} -> None (pool reset)"))
     pool.folder_seats_taken = 0
     pool.save()
     return count
@@ -924,7 +926,8 @@ def reset_folderpools(_account=False, _debug=False):
     # Hosts locked to a folder whose pool is gone would keep their lock.
     leftovers = Host.objects(folder__ne=None)
     print(f"Clearing {leftovers.count()} locks to folders without a pool")
-    leftovers.update(unset__folder=1, set__cache={})
+    leftovers.update(unset__folder=1, set__cache={},
+                     __raw__=log_push("Folder: lock removed (pool reset)"))
 #.
 #   . Sync Site Pools
 def sync_sitepools(_account=False, _debug=False):
@@ -962,7 +965,8 @@ def reset_sitepool(pool):
     """
     hosts = Host.objects(pool_site__in=[x.site_id for x in pool.member_sites])
     count = hosts.count()
-    hosts.update(unset__pool_site=1, set__cache={})
+    hosts.update(unset__pool_site=1, set__cache={},
+                 __raw__=log_push("Site pool: lock removed (pool reset)"))
     for member in pool.member_sites:
         member.hosts_taken = 0
     pool.save()
@@ -976,7 +980,8 @@ def reset_sitepools(_account=False, _debug=False):
     # Hosts on a site that no pool lists anymore would keep their lock.
     leftovers = Host.objects(pool_site__ne=None)
     print(f"Clearing {leftovers.count()} locks to sites without a pool")
-    leftovers.update(unset__pool_site=1, set__cache={})
+    leftovers.update(unset__pool_site=1, set__cache={},
+                     __raw__=log_push("Site pool: lock removed (pool reset)"))
 
 def pool_sticky_notes(db_host):
     """

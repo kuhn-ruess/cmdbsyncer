@@ -3,7 +3,7 @@ Unit tests for checkmk sitepool module
 """
 # pylint: disable=missing-function-docstring,protected-access,unused-argument
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from mongoengine.errors import DoesNotExist
 from application.plugins.checkmk.rules import CheckmkRule
@@ -151,7 +151,7 @@ class TestResetSitePool(unittest.TestCase):
         mock_host.objects.assert_called_once_with(
             pool_site__in=['berlin_1', 'berlin_2'])
         mock_host.objects.return_value.update.assert_called_once_with(
-            unset__pool_site=1, set__cache={})
+            unset__pool_site=1, set__cache={}, __raw__=ANY)
         for member in pool.member_sites:
             self.assertEqual(member.hosts_taken, 0)
         pool.save.assert_called_once()

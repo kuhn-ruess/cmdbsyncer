@@ -76,6 +76,8 @@ class _StubApp:  # pylint: disable=too-few-public-methods
         "DISABLE_SSL_ERRORS": False,
         # Rule engine
         "ADVANCED_RULE_DEBUG": False,
+        # Host log
+        "TIME_STAMP_FORMAT": "%Y-%m-%d %H:%M:%S", "HOST_LOG_LENGTH": 30,
         # Checkmk syncer
         "PROCESS_TIMEOUT": 30,
         "CMK_GET_HOST_BY_FOLDER": False,
@@ -624,12 +626,10 @@ _load_real_module(
     os.path.join("helpers", "retention.py"),
 )
 
-# Loaded for real too: at import time it needs nothing but datetime and the
-# stubbed mongoengine, and the host views import `relation_target` from it.
-_load_real_module(
-    "application.models.host_cleanup",
-    os.path.join("models", "host_cleanup.py"),
-)
+# Loaded for real too: at import time they need nothing but datetime and the
+# stubs. The host views import `relation_target`, many modules `log_push`.
+for _model in ('host_cleanup', 'host_change_log'):
+    _load_real_module(f"application.models.{_model}", os.path.join("models", f"{_model}.py"))
 
 # Same deal: template matching imports Host lazily inside its functions,
 # so the module itself loads without the database.

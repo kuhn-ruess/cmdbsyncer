@@ -9,6 +9,7 @@ import multiprocessing
 from rich.progress import Progress, SpinnerColumn, TimeElapsedColumn, MofNCompleteColumn
 from application import app, logger, log, init_db
 from application.models.host import Host
+from application.models.host_change_log import log_push
 from application.plugins.checkmk.cmk2 import CMK2, CmkException
 from application.plugins.checkmk.cmk_rules import folder_within_scope
 from application.modules.debug import ColorCodes as CC
@@ -1585,7 +1586,8 @@ class SyncCMK2(CMK2):
         now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
         Host.objects(__raw__={'hostname': {'$in': hostnames},
                               'inventory.checkmk__created': {'$exists': False}})\
-                .update(__raw__={'$set': {'inventory.checkmk__created': now, 'cache': {}}})
+                .update(__raw__={'$set': {'inventory.checkmk__created': now, 'cache': {}},
+                                 **log_push(f"Inventory Change: checkmk__created to {now}")})
 
     def add_bulk_create_host(self, body):
         """

@@ -8,6 +8,7 @@ host that stops matching: on every save of a host
 (`start_condition_sync`, in the background). A template without conditions is only
 assigned by hand or by an import account.
 """
+from application.models.host_change_log import log_push
 
 
 def parse_cmdb_match(cmdb_match):
@@ -263,7 +264,8 @@ def remove_template_by_hostname(template, hostnames, dry_run=False):
         # Template values are merged into the cached export attributes,
         # so the cache has to go together with the assignment.
         Host.objects(hostname__in=list(carriers)).update(
-            pull__cmdb_templates=template.id, set__cache={})
+            pull__cmdb_templates=template.id, set__cache={},
+            __raw__=log_push(f"Templates: -{template.hostname}"))
     return {
         'removed': [name for name in names if name in carriers],
         'not_carried': [name for name in names
@@ -473,6 +475,7 @@ def sync_condition_templates(templates):
     """
     # pylint: disable-next=import-outside-toplevel,cyclic-import
     from application.models.host import Host
+    templates = list(templates)
     plans = [(template.id, condition_blocks(template), [], []) for template in templates]
     hosts = Host.objects(object_type__ne='template', deleted_at__exists=False) \
         .only('hostname', 'labels', 'inventory', 'source_account_name', 'cmdb_templates',
@@ -488,18 +491,32 @@ def sync_condition_templates(templates):
                 to_add.append(host.id)
             elif not matches and template_id in carried and template_id in by_condition:
                 to_remove.append(host.id)
+    result = _apply_condition_plans(Host, plans,
+                                    {template.id: template.hostname for template in templates})
+    clear_condition_template_cache()
+    return result
+
+
+def _apply_condition_plans(host_model, plans, names):
+    """
+    Add and take off the templates of ``plans`` in one update per template,
+    each host logging it. Returns {template id: (added, removed)}.
+    """
+    Host = host_model  # pylint: disable=invalid-name
     result = {}
     for template_id, _blocks, to_add, to_remove in plans:
+        name = names.get(template_id, template_id)
         if to_add:
             Host.objects(id__in=to_add).update(
                 add_to_set__cmdb_templates=template_id,
-                add_to_set__cmdb_templates_by_condition=template_id, set__cache={})
+                add_to_set__cmdb_templates_by_condition=template_id, set__cache={},
+                __raw__=log_push(f"Templates: +{name} (condition)"))
         if to_remove:
             Host.objects(id__in=to_remove).update(
                 pull__cmdb_templates=template_id,
-                pull__cmdb_templates_by_condition=template_id, set__cache={})
+                pull__cmdb_templates_by_condition=template_id, set__cache={},
+                __raw__=log_push(f"Templates: -{name} (condition)"))
         result[template_id] = (len(to_add), len(to_remove))
-    clear_condition_template_cache()
     return result
 
 

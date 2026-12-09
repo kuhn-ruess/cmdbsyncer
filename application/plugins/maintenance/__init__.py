@@ -17,6 +17,7 @@ from mongoengine.errors import DoesNotExist, ValidationError
 from application import app, logger, log
 from application._version import __version__ as _SYNCER_VERSION
 from application.models.host import Host
+from application.models.host_change_log import log_push
 from application.models.host_templates import (condition_templates, migrate_cmdb_match,
                                                sync_condition_templates)
 from application.modules.debug import ColorCodes as CC
@@ -374,8 +375,10 @@ def mark_stale(account):
 
     stale_q = Host.objects(last_import_seen__lte=cutoff, is_stale__ne=True, **base)
     fresh_q = Host.objects(last_import_seen__gt=cutoff, is_stale=True, **base)
-    marked = stale_q.update(set__is_stale=True, set__stale_since=now)
-    cleared = fresh_q.update(set__is_stale=False, set__stale_since=None)
+    marked = stale_q.update(set__is_stale=True, set__stale_since=now,
+                            __raw__=log_push(f"Marked stale (not seen for {days} days)"))
+    cleared = fresh_q.update(set__is_stale=False, set__stale_since=None,
+                             __raw__=log_push("No longer stale"))
     details.append(('hosts_marked_stale', marked))
     details.append(('hosts_cleared_stale', cleared))
 
@@ -465,7 +468,11 @@ def delete_inventory(prefix_only, hostname, debug):  # pylint: disable=unused-ar
         # Inventory values feed the rendered export attributes, so the
         # cache computed from them has to go with them — otherwise the
         # next export still ships the values that were just deleted.
-        host.update(set__inventory=new_inventory, set__cache={})
+        removed = [key for key in host.inventory if key not in new_inventory]
+        if removed:
+            host.update(set__inventory=new_inventory, set__cache={},
+                        __raw__=log_push("Inventory Change: "
+                                         + ','.join(f"removed {key}" for key in removed)))
     print(f"{CC.OKGREEN}  ** {CC.ENDC}Done")
 
 #.

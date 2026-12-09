@@ -104,12 +104,7 @@ class HostLabelsMixin():
         Args:
             label_dict (dict): Key:Value pairs of labels
         """
-        updates = []
-        for key, value in label_dict.items():
-            if self.labels.get(key) != value:
-                updates.append(f"{key} to {value}")
-
-        self.add_log(f"Label Change: {','.join(updates)}")
+        # The host log gets the change when the host is saved
         self._record_label_changes(label_dict)
         self.labels = label_dict
         self.cache = {}

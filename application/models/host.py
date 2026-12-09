@@ -12,6 +12,8 @@ from application.helpers.mongo_keys import validate_mongo_key, validate_mongo_ke
 from application.helpers.shadow_data import report_unknown_host, shadow_view_active
 from application.models.host_cleanup import HostQuerySet, relation_target
 from application.models.host_create_time import stamp_create_time
+from application.models.host_change_log import (log_line, log_push, take_snapshot,
+                                                log_changes)
 from application.models.host_labels import HostLabelsMixin
 from application.models.host_templates import (clear_consumer_cache,
                                                apply_condition_templates_on_save)
@@ -331,11 +333,7 @@ class Host(HostLabelsMixin, db.Document):
             set__lifecycle_state_changed_at=now,
             set__delete_reason=reason,
             # The same line soft_delete() writes, newest first
-            __raw__={'$push': {'log': {
-                '$each': [Host.log_line(f"Soft-deleted ({reason})")],
-                '$position': 0,
-                '$slice': app.config['HOST_LOG_LENGTH'],
-            }}},
+            __raw__=log_push(f"Soft-deleted ({reason})"),
         )
 
 
@@ -592,12 +590,7 @@ class Host(HostLabelsMixin, db.Document):
         # is not longer valid
         changed = check_dict != update_dict
         if changed:
-            updates = [
-                f"{item_key} to {value}"
-                for item_key, value in update_dict.items()
-                if check_dict.get(item_key) != value
-            ]
-            self.add_log(f"Inventory Change: {','.join(updates)}")
+            # The host log gets the change when the host is saved
             self.cache = {}
         return changed
 
@@ -629,8 +622,7 @@ class Host(HostLabelsMixin, db.Document):
     @staticmethod
     def log_line(entry):
         """A host log entry with the current time in front"""
-        date = datetime.datetime.utcnow().strftime(app.config['TIME_STAMP_FORMAT'])
-        return f"{date} {entry}"
+        return log_line(entry)
 
     def set_inventory_attributes(self, account_name):
         """
@@ -951,10 +943,8 @@ class Host(HostLabelsMixin, db.Document):
             raise HostError(f"Unknown lifecycle state: {new_state}")
         if self.lifecycle_state == new_state:
             return False
-        old = self.lifecycle_state or 'active'
         self.lifecycle_state = new_state
         self.lifecycle_state_changed_at = datetime.datetime.utcnow()
-        self.add_log(f"Lifecycle: {old} -> {new_state}")
         return True
 
     def add_relation(self, target, rtype, source='manual'):
@@ -1022,3 +1012,10 @@ signals.pre_save.connect(apply_condition_templates_on_save, sender=Host)
 # Template values live in every consumer's attribute cache, so editing a
 # template has to invalidate it — no matter which entry point wrote it.
 signals.post_save.connect(clear_consumer_cache, sender=Host)
+
+# Whatever changed on a host goes into its log when it is saved, whichever
+# path saved it. Connected after the condition templates, so the log sees
+# the templates they add.
+signals.post_init.connect(take_snapshot, sender=Host)
+signals.pre_save.connect(log_changes, sender=Host)
+signals.post_save.connect(take_snapshot, sender=Host)

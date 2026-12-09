@@ -9,6 +9,7 @@ from mongoengine.errors import NotUniqueError
 
 from application.models.field_approval import FieldApproval
 from application.models.host import Host
+from application.models.host_change_log import log_push
 from application.models.host_inventory_tree import HostInventoryTree
 
 
@@ -75,7 +76,8 @@ def lowercase_all_hostnames(apply=False):
             try:
                 # The cached rule results still carry the old HOSTNAME.
                 Host.objects(hostname=pair['old']).update(
-                    set__hostname=pair['new'], set__cache={})
+                    set__hostname=pair['new'], set__cache={},
+                    __raw__=log_push(f"Hostname: {pair['old']} -> {pair['new']}"))
             except NotUniqueError:
                 # Lost a race against a concurrent create/rename.
                 renamed.remove(pair)
@@ -153,7 +155,10 @@ def _remove_keys(field, plan, apply):
         for host, keys in plan:
             kept = {key: value for key, value in (getattr(host, field) or {}).items()
                     if key not in keys}
-            host.update(**{f'set__{field}': kept, 'set__cache': {}})
+            label = 'Label Change' if field == 'labels' else 'Inventory Change'
+            removed = ','.join(f"removed {key}" for key in keys)
+            host.update(**{f'set__{field}': kept, 'set__cache': {}},
+                        __raw__=log_push(f"{label}: {removed}"))
     return [{'hostname': host.hostname, 'keys': keys,
              'archived': host.deleted_at is not None} for host, keys in plan]
 

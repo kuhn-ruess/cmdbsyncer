@@ -106,6 +106,7 @@ from application.models.host import (
     CMDB_SOURCE_ACCOUNT_ID, CMDB_SOURCE_ACCOUNT_NAME,
     get_cmdb_model_fields,
 )
+from application.models.host_change_log import log_push
 from application.models.host_templates import (
     assignable_templates,
     scope_hosts_to_templates,
@@ -995,6 +996,12 @@ def release_folder_seat(host):
             folder.save()
 
 
+def _by_user():
+    """' (by <user>)' for a host log entry of a change made in the GUI"""
+    email = getattr(current_user, 'email', None)
+    return f" (by {email})" if email else ''
+
+
 def archive_hosts(hosts, reason):
     """
     Soft-delete ``hosts`` like the Delete of the host list: the pool seat
@@ -1584,7 +1591,8 @@ class ObjectModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-ancestor
         """
         query = _scope_hosts_to_user(
             Host.objects(id__in=ids, is_object=True, object_type__ne='template'))
-        updated = query.update(set__is_object=False, set__object_type='host')
+        updated = query.update(set__is_object=False, set__object_type='host',
+                               __raw__=log_push(f"Object: True -> False{_by_user()}"))
         flash(f'Converted {updated} object(s) to host(s).', 'success')
         return redirect(request.referrer or url_for('.index_view'))
 
@@ -2955,7 +2963,8 @@ Impact Chain.
                 set__source_account_name=CMDB_SOURCE_ACCOUNT_NAME,
                 set__source_account_id=CMDB_SOURCE_ACCOUNT_ID,
                 set__no_autodelete=True,
-                set__cache={})
+                set__cache={},
+                __raw__=log_push(f"Account: set to {CMDB_SOURCE_ACCOUNT_NAME}{_by_user()}"))
             flash(f"Set {updated} host(s) to CMDB managed", 'success')
             return redirect(return_to)
         if account_name not in _allowed_account_names():
@@ -2974,7 +2983,8 @@ Impact Chain.
         updated = query.update(
             set__source_account_name=account.name,
             set__source_account_id=str(account.id),
-            set__cache={})
+            set__cache={},
+            __raw__=log_push(f"Account: set to {account.name}{_by_user()}"))
         flash(f"Set account '{account_name}' on {updated} host(s)", 'success')
         return redirect(return_to)
 
@@ -3228,7 +3238,8 @@ Impact Chain.
         # so the cache has to go together with the assignment.
         updated = _scope_hosts_to_user(
             Host.objects(id__in=host_ids, cmdb_templates=template.id)
-        ).update(pull__cmdb_templates=template.id, set__cache={})
+        ).update(pull__cmdb_templates=template.id, set__cache={},
+                 __raw__=log_push(f"Templates: -{template.hostname}{_by_user()}"))
         flash(f"Removed template '{template.hostname}' from {updated} host(s)",
               'success')
         return redirect(return_to)

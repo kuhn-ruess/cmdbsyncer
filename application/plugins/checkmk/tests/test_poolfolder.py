@@ -3,7 +3,7 @@ Unit tests for checkmk poolfolder module
 """
 # pylint: disable=missing-function-docstring,protected-access,unused-argument
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from application.plugins.checkmk.inits import (
     reset_folderpool, sync_folderpools,
@@ -111,7 +111,7 @@ class TestResetFolderPool(unittest.TestCase):
         # lock — the cached outcome carries the old folder otherwise.
         mock_host.objects.assert_called_once_with(folder='/pool1')
         mock_host.objects.return_value.update.assert_called_once_with(
-            unset__folder=1, set__cache={})
+            unset__folder=1, set__cache={}, __raw__=ANY)
         self.assertEqual(folder.folder_seats_taken, 0)
         folder.save.assert_called_once()
 
