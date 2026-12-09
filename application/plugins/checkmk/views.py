@@ -195,7 +195,8 @@ def _render_service_label_rule(_view, _context, model, _name):
         lines = ""
         for what, value in (("Service", entry.service_pattern),
                             ("Label", entry.label_name),
-                            ("Value", entry.label_value)):
+                            ("Value", entry.label_value),
+                            ("Host", entry.host_name)):
             if value:
                 lines += f"{what}: " + highlight(value, DjangoLexer(),
                                                  HtmlFormatter(sytle='colorfull'))
@@ -2584,7 +2585,7 @@ class CheckmkServiceLabelView(ListSourceViewMixin, RuleModelView):  # pylint: di
         'render_full_conditions': "Conditions",
     }
 
-    jinja_help_fields = ('label_value', 'label_name', 'folder')
+    jinja_help_fields = ('label_value', 'label_name', 'folder', 'host_name')
     jinja_help_note = ('Per host rendered per service of the host. From a '
                        'pasted list rendered per row with its columns, the '
                        'Service Pattern included; SERVICE, MATCH and LABELS '
@@ -2600,9 +2601,9 @@ class CheckmkServiceLabelView(ListSourceViewMixin, RuleModelView):  # pylint: di
             main_fields=list(RULE_MAIN_FIELDS),
             creates='service label',
             help_items=(
-                'The column <code>hostname</code> (or <code>name</code>) names '
-                'the Checkmk host the labels are set on, a row without it sets '
-                'none.',
+                'The Host Name of an outcome names the Checkmk host the labels '
+                'are set on. Left empty, the column <code>hostname</code> (or '
+                '<code>name</code>) does, a row without either sets none.',
                 'Every field of an outcome is Jinja, the Service Pattern too: '
                 '<code>^{{ service }}$</code> labels exactly that service.',
             ),
@@ -2617,6 +2618,7 @@ class CheckmkServiceLabelView(ListSourceViewMixin, RuleModelView):  # pylint: di
         ('label_name', 'Label Name'),
         ('label_value', 'Label Value'),
         ('folder', 'Folder'),
+        ('host_name', 'Host Name'),
     )
     list_source_placeholder = ('hostname;service;owner\n'
                                'srv01;Port 1;team-a\nsrv02;Port 2;team-b')
@@ -2649,6 +2651,9 @@ class CheckmkServiceLabelView(ListSourceViewMixin, RuleModelView):  # pylint: di
                         "Jinja. An empty result sets nothing, and the next "
                         "rule can set this label.")},
                     'folder': {'description': "Checkmk folder of the rule (Jinja)."},
+                    'host_name': {'description': (
+                        "Checkmk host the labels are set on (Jinja). Empty: the "
+                        "host of the rule, from a list the hostname column.")},
                 },
             }}},
         }
@@ -2668,7 +2673,8 @@ class CheckmkServiceLabelView(ListSourceViewMixin, RuleModelView):  # pylint: di
                     re.compile(outcome.service_pattern)
                 except re.error as error:
                     problems.append(f"Service Pattern '{outcome.service_pattern}': {error}")
-            templates = (outcome.label_name, outcome.label_value, outcome.folder)
+            templates = (outcome.label_name, outcome.label_value, outcome.folder,
+                         outcome.host_name)
             if from_list:
                 templates = (outcome.service_pattern, *templates)
             for template in templates:

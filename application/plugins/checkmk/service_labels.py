@@ -31,7 +31,7 @@ from application.plugins.checkmk.inventorize import PER_SERVICE_LABELS_ATTRIBUTE
 SERVICE_LABEL_RULESET = 'service_label_rules'
 
 # The fields of an outcome, all rendered per row of a list rule.
-OUTCOME_FIELDS = ('service_pattern', 'label_name', 'label_value', 'folder')
+OUTCOME_FIELDS = ('service_pattern', 'label_name', 'label_value', 'folder', 'host_name')
 
 # What an outcome whose pattern hits makes of a service.
 LABEL_SET = 'set'
@@ -220,33 +220,60 @@ class CheckmkServiceLabelSync(CheckmkRuleSync):
                 for regex in services:
                     self.labels_in_checkmk.setdefault((hostname, regex), {}).update(labels)
 
-    def kept_labels(self, entry, attributes):
+    def kept_labels(self, entry, attributes, target, candidates):
         """
         The labels of a service staying as they are, as ``{label: (value, folder)}``:
-        Checkmk has them from us and an enabled rule still renders that value.
-        Neither a changed value nor a label no rule renders any more stays.
+        Checkmk has them from us on ``target`` and one of the ``candidates``
+        outcomes still renders that value. Neither a changed value nor a label
+        no rule renders any more stays.
         """
-        key = (attributes.get('HOSTNAME'), exact_service_regex(entry['service']))
+        key = (target, exact_service_regex(entry['service']))
         in_checkmk = self.labels_in_checkmk.get(key)
         if not in_checkmk:
             return {}
         kept = {}
-        for outcome in self.every_outcome:
+        for outcome in candidates:
             rendered = self.labels_of_service(entry, [outcome], attributes)
             for name, (value, folder) in rendered.items():
                 if in_checkmk.get(name) == value:
                     kept.setdefault(name, (value, folder))
         return kept
 
-    def rules_of_host(self, outcomes, attributes):
+    def target_host(self, outcome, attributes):
+        """
+        The Checkmk host an outcome sets its labels on: its Host Name, rendered
+        from the host, else the host itself.
+        """
+        hostname = attributes.get('HOSTNAME')
+        if not outcome.get('host_name'):
+            return hostname
+        context = {**attributes, 'SERVICE': '', 'MATCH': [], 'LABELS': {}}
+        return self._render(outcome['host_name'], context, hostname).strip() or hostname
+
+    def outcomes_by_target(self, outcomes, attributes):
+        """
+        The outcomes grouped by the host they set labels on, in their order.
+        """
+        by_target = {}
+        for outcome in outcomes:
+            by_target.setdefault(self.target_host(outcome, attributes), []).append(outcome)
+        return by_target
+
+    def rules_of_host(self, outcomes, attributes, target=None, candidates=None):
         """
         The Checkmk rules of one host: services ending up with the same labels
         share a rule. Labels of one service in different folders can't.
+        ``target`` is the host the rules are written for, default the host
+        itself, ``candidates`` the outcomes that may keep a label (see
+        ``kept_labels``), default every outcome of the host rules.
         """
+        target = target or attributes['HOSTNAME']
+        if candidates is None:
+            candidates = self.every_outcome
         groups = {}
         for entry in attributes.get(PER_SERVICE_LABELS_ATTRIBUTE) or []:
             by_folder = {}
-            found = {**self.kept_labels(entry, attributes),
+            found = {**self.kept_labels(entry, attributes, target, candidates),
                      **self.labels_of_service(entry, outcomes, attributes)}
             for name, (value, folder) in found.items():
                 by_folder.setdefault(folder, {})[name] = value
@@ -257,7 +284,7 @@ class CheckmkServiceLabelSync(CheckmkRuleSync):
         rules = [(folder, value, sorted(exact_service_regex(service) for service in services))
                  for (folder, value), services in sorted(groups.items())]
         rules += self._rules_of_patterns(outcomes, attributes)
-        return [self._build_rule(attributes['HOSTNAME'], folder, value, match_on)
+        return [self._build_rule(target, folder, value, match_on)
                 for folder, value, match_on in rules
                 if folder_within_scope(folder, self.config.get('limit_by_folders'))]
 
@@ -337,14 +364,22 @@ class CheckmkServiceLabelSync(CheckmkRuleSync):
 
     def calculate_list_rows(self):
         """
-        The rules of the list rules: a row sets its labels on the host its
-        ``hostname`` column names. The rows of one host are taken together
-        like the outcomes of a host rule, so per service and label the first
-        row with a value wins.
+        The rules of the list rules: a row sets its labels on the host the
+        Host Name of the outcome renders, else on the host its ``hostname``
+        column names. The rows of one host are taken together like the
+        outcomes of a host rule, so per service and label the first row with
+        a value wins.
         """
         by_host = {}
-        for row in self.list_rows(named=True):
-            by_host.setdefault(row.name, []).extend(self.rendered_row_outcomes(row))
+        for row in self.list_rows():
+            for outcome in self.rendered_row_outcomes(row):
+                target = outcome['host_name'] or row.name
+                if not target:
+                    self.log_error(
+                        f"List rule '{row.rule}', row {row.row_idx + 1}: no host, "
+                        "it needs a Host Name or a 'hostname' or 'name' column")
+                    continue
+                by_host.setdefault(target, []).append(outcome)
         for hostname, outcomes in by_host.items():
             for rule in self.rules_of_host(outcomes, {'HOSTNAME': hostname}):
                 self._collect_rule(SERVICE_LABEL_RULESET, rule)
@@ -362,17 +397,26 @@ class CheckmkServiceLabelSync(CheckmkRuleSync):
         """
         Calculate the rules of one host from its rule outcomes
         """
-        for rule in self.rules_of_host(host_actions['default'], attributes['all']):
-            self._collect_rule(SERVICE_LABEL_RULESET, rule)
+        host = attributes['all']
+        by_target = self.outcomes_by_target(host_actions['default'], host)
+        kept_by_target = self.outcomes_by_target(self.every_outcome, host)
+        for target in {**kept_by_target, **by_target}:
+            for rule in self.rules_of_host(by_target.get(target, []), host, target,
+                                           kept_by_target.get(target, [])):
+                self._collect_rule(SERVICE_LABEL_RULESET, rule)
 
-    def _debug_row(self, target, step):
+    def _debug_row(self, target, step, attributes):
         """
         One row of the host debug page, if there is one: what the export sends,
-        or the error text of a failed template as the value.
+        or the error text of a failed template as the value. A label going to
+        another host names it.
         """
+        host = self.target_host(step['outcome'], attributes)
         error, self.template_error = self.template_error, ''
         if not error and step['state'] != LABEL_SET:
             return None
+        if host != attributes.get('HOSTNAME'):
+            target = f"{target} (on {host})"
         return {'service': target, 'name': step['name'], 'value': error or step['value']}
 
     def debug_host(self, outcomes, db_host, attributes):
@@ -391,9 +435,9 @@ class CheckmkServiceLabelSync(CheckmkRuleSync):
         for entry in host_attributes.get(PER_SERVICE_LABELS_ATTRIBUTE) or []:
             for step in self.steps_of_service(entry, outcomes, host_attributes):
                 rows[step['outcome']['service_pattern']].append(
-                    self._debug_row(entry['service'], step))
+                    self._debug_row(entry['service'], step, host_attributes))
         for step in self.steps_of_patterns(outcomes, host_attributes):
             pattern = step['outcome']['service_pattern']
             self.template_error = self.template_error or pattern_error(pattern)
-            rows[pattern].append(self._debug_row(pattern, step))
+            rows[pattern].append(self._debug_row(pattern, step, host_attributes))
         return [row for pattern_rows in rows.values() for row in pattern_rows if row]

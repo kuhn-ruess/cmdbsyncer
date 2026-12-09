@@ -383,6 +383,21 @@ class TestRulesOfHost(RenderedTest):
                          ['srv01', 'srv02'])
 
 
+class TestHostNameField(RenderedTest):
+    """The Host Name of an outcome of a host rule"""
+
+    def test_labels_go_to_the_named_host_and_empty_keeps_the_host(self):
+        attributes = host_attributes('srv01', [service('Port 1')], device='pdu01')
+        outcomes = [outcome('^Port', 'x', '1', host_name='{{ device }}'),
+                    outcome('^Port', 'y', '2'),
+                    outcome('^Port', 'z', '3', host_name='{{ missing }}')]
+        self.sync.rulsets_by_type[SERVICE_LABEL_RULESET] = []
+        self.sync.calculate_rules_of_host({'default': outcomes}, {'all': attributes})
+        rules = sorted((r['condition']['host_name']['match_on'], ast.literal_eval(r['value']))
+                       for r in self.sync.rulsets_by_type[SERVICE_LABEL_RULESET])
+        self.assertEqual(rules, [(['pdu01'], {'x': '1'}), (['srv01'], {'y': '2', 'z': '3'})])
+
+
 class TestStackedDevices(RenderedTest):
     """One host with several stacked devices, each with its own name on its services"""
 
@@ -578,6 +593,30 @@ class TestListRule(RenderedTest):
         self.assertEqual(sorted(rules), [
             (['srv01'], '/a', {'owner': 'team-a'}, ['^Port 1$', '^Port 2$']),
             (['srv02'], '/b', {'owner': 'team-b'}, ['^Port 1$']),
+        ])
+
+    def test_host_name_field_names_the_host_else_the_column(self):
+        list_outcome = outcome('^{{ service }}$', 'owner', '{{ owner }}',
+                               host_name='{{ device }}')
+        doc = {'name': 'from list', 'outcomes': [list_outcome]}
+        rule = MagicMock(
+            rule_source='list', list_aggregate_by=None,
+            list_source=('hostname;device;service;owner\n'
+                         ';pdu01;Port 1;team-a\n'
+                         'srv02;;Port 2;team-b\n'
+                         ';;Port 3;team-c'),
+            outcomes=[list_outcome], **{'to_mongo.return_value': doc})
+        rule.name = 'from list'
+        self.sync.actions = ServiceLabelRule()
+        self.sync.actions.rules = [rule]
+        with patch('builtins.print'):
+            self.sync.calculate_list_rows()
+        rules = [(r['condition']['host_name']['match_on'], ast.literal_eval(r['value']),
+                  r['condition']['service_description']['match_on'])
+                 for r in self.sync.rulsets_by_type[SERVICE_LABEL_RULESET]]
+        self.assertEqual(sorted(rules), [
+            (['pdu01'], {'owner': 'team-a'}, ['^Port 1$']),
+            (['srv02'], {'owner': 'team-b'}, ['^Port 2$']),
         ])
 
 

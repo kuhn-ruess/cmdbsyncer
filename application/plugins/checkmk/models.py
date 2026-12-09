@@ -1230,6 +1230,8 @@ class ServiceLabelOutcome(db.EmbeddedDocument):
     label_name = db.StringField(required=True)
     label_value = db.StringField(required=True)
     folder = db.StringField(default='/')
+    # Host the labels go to (Jinja), empty: the host or the list row itself.
+    host_name = db.StringField()
 
     meta = {
         'strict': False
