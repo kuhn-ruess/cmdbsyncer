@@ -637,7 +637,7 @@ class DataQualityView(BaseView):
         return self._render_host_templates(templates, form, result)
 
     def _render_host_templates(self, templates, form, result):
-        """The Assign Templates page."""
+        """The Templates page of Data Quality."""
         untemplated, untemplated_total = (_untemplated_hosts()
                                           if request.args.get('untemplated')
                                           else (None, 0))

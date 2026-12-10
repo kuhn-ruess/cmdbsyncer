@@ -1,7 +1,7 @@
 /*
  * Templates by column value: one CMDB template per value of a column,
  * a template with a similar name preselected. Used by the host import
- * preview and by Data Quality, Assign Templates.
+ * preview and by Data Quality, Templates.
  *
  * Markup inside one element with the class "template-value-map":
  *   select.tvm-column     the column
@@ -119,7 +119,7 @@
     }
   });
 
-  // A page rendered again with choices made before (Assign Templates after
+  // A page rendered again with choices made before (Data Quality Templates after
   // its preview) starts from them instead of the suggestions.
   document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('.template-value-map').forEach(function (group) {

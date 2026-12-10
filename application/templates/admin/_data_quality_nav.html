@@ -7,7 +7,7 @@
 {% set _ = tabs.append(('attributes', 'Attribute Values', 'fa-list-ul', url_for('data_quality.attributes'))) %}
 {% set _ = tabs.append(('checks', 'Checks', 'fa-check-square-o', url_for('data_quality_checks.index_view'))) %}
 {% set _ = tabs.append(('cleanup', 'Cleanup', 'fa-eraser', url_for('data_quality.cleanup'))) %}
-{% if cmdb_mode %}{% set _ = tabs.append(('templates', 'Assign Templates', 'fa-tags', url_for('data_quality.host_templates'))) %}{% endif %}
+{% if cmdb_mode %}{% set _ = tabs.append(('templates', 'Templates', 'fa-tags', url_for('data_quality.host_templates'))) %}{% endif %}
 <h1 style="margin-bottom: 0.75rem;"><i class="fa fa-stethoscope"></i> Data Quality</h1>
 <ul class="nav nav-tabs" style="margin-bottom: 0.75rem;">
   {% for key, label, icon, url in tabs %}
