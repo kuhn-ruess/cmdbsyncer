@@ -3948,12 +3948,15 @@ class CheckmkDataQualityView(_DataQualityAccess, BaseView):
             flash('Select a Checkmk account first', 'error')
             return redirect(self.get_url('.index'))
         try:
-            result = getattr(data_quality, self.scan['finder'])(account_name)
+            options = {name: bool(request.form.get(name))
+                       for name in self.scan.get('options', {})}
+            result = getattr(data_quality, self.scan['finder'])(account_name, **options)
         except CmkException as error:
             flash(f"Checkmk request failed: {error}", 'error')
             return self._render(accounts, account_name)
         return self._render(accounts, account_name,
-                            extra={self.scan['key']: result})
+                            extra={self.scan['key']: result,
+                                   'scan_options': list(options.items())})
 
     @expose('/assign_template', methods=['POST'])
     def assign_template(self):
@@ -4057,7 +4060,10 @@ class CheckmkNotInSyncerScanView(CheckmkUppercaseScanView):
             'title': 'Hosts not in the Syncer', 'icon': 'fa-plus-square',
             'intro': 'Lists the hosts a Checkmk account monitors that the '
                      'Syncer has no host for. Selected ones can be taken '
-                     'over into the Syncer.'}
+                     'over into the Syncer.',
+            'options': {'only_syncer_label':
+                        'Only hosts the Syncer exported from this account '
+                        '(label cmdb_syncer), which it no longer has'}}
 
 
 class CheckmkFolderPermissionsCleanupView(BaseView):

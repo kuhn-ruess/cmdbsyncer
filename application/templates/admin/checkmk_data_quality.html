@@ -68,6 +68,14 @@
                     {% endfor %}
                 </select>
             </div>
+            {% set chosen = dict(scan_options or []) %}
+            {% for name, label in (scan.options or {}).items() %}
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" name="{{ name }}"
+                       id="opt-{{ name }}" value="1" {% if chosen.get(name) %}checked{% endif %}>
+                <label class="form-check-label" for="opt-{{ name }}">{{ label }}</label>
+            </div>
+            {% endfor %}
             <button type="submit" class="btn btn-primary">
                 <i class="fa {{ scan.icon }}"></i> Scan
             </button>

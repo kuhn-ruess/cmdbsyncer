@@ -380,7 +380,8 @@ def filter_non_fqdn_hostnames(names):
     return hosts
 
 
-def filter_hosts_not_in_syncer(cmk_hosts, syncer_names, lowercase=False):
+def filter_hosts_not_in_syncer(cmk_hosts, syncer_names, lowercase=False,
+                               account_label=None):
     """
     Pure: the Checkmk hosts the Syncer has no host for, each as
     ``{'name': <Checkmk name>, 'syncer_names': [...], 'labels': {...}}``,
@@ -390,12 +391,18 @@ def filter_hosts_not_in_syncer(cmk_hosts, syncer_names, lowercase=False):
     those are likely the same host, so taking them over would create a
     duplicate. ``lowercase`` follows
     LOWERCASE_HOSTNAMES, the Syncer then stores every name lowercased.
+    With ``account_label`` only hosts whose ``cmdb_syncer`` label has that
+    value count: the Syncer exported them from this account, yet has no
+    host for them any more.
     """
     known = set(syncer_names)
     short_index = _short_name_index(known)
     hosts = []
     for name, data in cmk_hosts.items():
         if (name.lower() if lowercase else name) in known:
+            continue
+        if account_label and \
+                (data.get('labels') or {}).get('cmdb_syncer') != account_label:
             continue
         hosts.append({'name': name,
                       'syncer_names': short_index.get(_short_name(name), []),
@@ -404,21 +411,28 @@ def filter_hosts_not_in_syncer(cmk_hosts, syncer_names, lowercase=False):
     return hosts
 
 
-def find_hosts_not_in_syncer(account_name):
+def find_hosts_not_in_syncer(account_name, only_syncer_label=False):
     """
     Fetch every monitored host of ``account_name`` and return those the
     Syncer has no host for (see :func:`filter_hosts_not_in_syncer`), with
     their Checkmk labels and ``label_keys``, the sorted keys of those labels.
-    Archived hosts count as known, they can be restored instead.
+    Archived hosts count as known, they can be restored instead. With
+    ``only_syncer_label`` only the hosts the Syncer exported from this
+    account, by their ``cmdb_syncer`` label.
     """
     # pylint: disable=import-outside-toplevel
     from application import app
+    from application.models.account import Account
     from application.models.host import Host
     syncer_names = list(Host.objects.scalar('hostname'))
     lowercase = app.config['LOWERCASE_HOSTNAMES']
+    account_label = None
+    if only_syncer_label:
+        account_label = str(Account.objects.get(name=account_name).id)
     result = _scan_account(
         account_name,
-        lambda hosts: filter_hosts_not_in_syncer(hosts, syncer_names, lowercase),
+        lambda hosts: filter_hosts_not_in_syncer(hosts, syncer_names, lowercase,
+                                                 account_label),
         labels=True)
     result['label_keys'] = sorted({key for host in result['hosts']
                                    for key in host['labels']})

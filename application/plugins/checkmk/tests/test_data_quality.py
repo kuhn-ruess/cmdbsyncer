@@ -145,6 +145,15 @@ class TestFilterHostsNotInSyncer(unittest.TestCase):
             {'name': 'srv04', 'syncer_names': [], 'labels': {'os': 'linux'}},
         ])
 
+    def test_only_hosts_with_the_label_of_the_account(self):
+        result = filter_hosts_not_in_syncer(
+            {'srv01': {'labels': {'cmdb_syncer': 'acc1'}},
+             'srv02': {'labels': {'cmdb_syncer': 'acc2'}},
+             'srv03': {},
+             'srv04': {'labels': {'cmdb_syncer': 'acc1'}}},
+            ['srv04'], account_label='acc1')
+        self.assertEqual([host['name'] for host in result], ['srv01'])
+
 
 class TestApplyDomain(unittest.TestCase):
     """Tests for apply_domain"""
