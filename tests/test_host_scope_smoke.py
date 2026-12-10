@@ -13,7 +13,7 @@ from tests.web_smoke_helpers import HAVE_MONGOMOCK, SKIP_REASON, run_against_app
 SNIPPET = '''
 from application import limiter
 from application.models.field_approval import FieldApproval
-from application.models.host import Host
+from application.models.host import Host, HostError
 from application.models.project import Project
 
 limiter.enabled = False
@@ -152,6 +152,18 @@ for url, name in (
 graph = client.get(f'/admin/host/relations_graph_data?obj_id={own.id}').get_data(as_text=True)
 eq('own-host-name' in graph, True, 'the graph shows the own host')
 eq('foreign-host-name' in graph, False, 'the graph shows a foreign neighbour')
+details = client.get(f'/admin/host/details/?id={own.id}').get_data(as_text=True)
+# The host log keeps naming the target, the relations list must not link it
+eq(f'id={foreign.id}' in details, False,
+   'the relations of an own host link a foreign one')
+found = client.get('/admin/host/ajax/lookup/?name=relations-target_host&query=host-name')
+eq(found.get_data(as_text=True).count('host-name'), 1,
+   'the relation target search finds only the own host')
+try:
+    own.add_relation(template, 'depends_on')
+    fail('a relation to a template')
+except HostError:
+    pass
 
 bulk('fieldapproval', 'approve', foreign_approval)
 eq(FieldApproval.objects.get(id=foreign_approval.id).status, 'pending', 'approve foreign')

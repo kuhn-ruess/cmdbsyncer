@@ -97,8 +97,12 @@ from application.views.host_renderers import (
     _render_lifecycle_state,
     _render_log_grid,
     _render_object_type_icon,
+)
+from application.views.host_relations import (
     _render_relations,
     _render_relations_preview,
+    check_relation_targets,
+    relations_form_config,
 )
 from application.views.saved_search import SavedSearchRoutesMixin
 from application.models.host import (
@@ -1503,6 +1507,7 @@ class ObjectModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-ancestor
         """
         Model Changes when saved in GUI -> CMDB Mode
         """
+        check_relation_targets(model)
         model.last_import_sync = datetime.utcnow()
         model.last_import_seen = datetime.utcnow()
         model.cache = {}
@@ -2540,6 +2545,10 @@ Impact Chain.
         """
         Overwrite based on status
         """
+        # Built here, not in the class body: it needs Flask-Admin's
+        # mongoengine forms, which the unit tests stub out
+        self.form_subdocuments = {**self.form_subdocuments,
+                                  'relations': relations_form_config()}
 
         if not app.config['CMDB_MODE']:
             self.column_exclude_list = list(self.column_exclude_list) + [
@@ -2736,6 +2745,7 @@ Impact Chain.
         """
         Model Changes when saved in GUI -> CMDB Mode
         """
+        check_relation_targets(model)
         model.last_import_sync = datetime.utcnow()
         model.last_import_seen = datetime.utcnow()
         model.cache = {}

@@ -960,6 +960,9 @@ class Host(HostLabelsMixin, db.Document):
         valid = {choice[0] for choice in RELATION_TYPES}
         if rtype not in valid:
             raise HostError(f"Unknown relation type: {rtype}")
+        if target.object_type == 'template':
+            raise HostError(f"{target.hostname} is a template, "
+                            "a relation needs a host or object")
         for existing in (self.relations or []):
             existing_target = relation_target(existing)
             if existing.type == rtype and existing_target \
