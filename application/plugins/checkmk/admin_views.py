@@ -41,7 +41,8 @@ from .views import (
     CheckmkBiRuleView,
     CheckmkCacheView,
     CheckmkConfigChecksView,
-    CheckmkDataQualityView,
+    CheckmkDataQualityView, CheckmkUppercaseScanView,
+    CheckmkNonFqdnScanView, CheckmkNotInSyncerScanView,
     CheckmkFolderPermissionsCleanupView,
     CheckmkFolderView,
     CheckmkRuleOptimizationView,
@@ -79,6 +80,43 @@ def _add_divider(admin, above, below):
     admin.add_link(AccessMenuLink(
         name='', url='#', category='Checkmk', class_name='dropdown-divider',
         access=lambda: _shown(above) and _shown(below)))
+
+
+def _add_pool_views(admin, above):
+    """Pools at the bottom of the Checkmk menu, set up once and rarely touched."""
+    pools = [
+        CheckmkFolderPoolView(CheckmkFolderPool, name="Folder Pools", category="Pools",
+                              menu_icon_type='fa', menu_icon_value='fa-folder-open'),
+        CheckmkSitePoolView(CheckmkSitePool, name="Site Pools", category="Pools",
+                            menu_icon_type='fa', menu_icon_value='fa-server'),
+    ]
+    _add_divider(admin, list(above), pools)
+    admin.add_sub_category(name="Pools", parent_name="Checkmk")
+    for view in pools:
+        admin.add_view(view)
+
+
+def _data_quality_views(admin):
+    """The entries of Checkmk > Data Quality, registered in menu order."""
+    admin.add_sub_category(name="Data Quality", parent_name="Checkmk")
+    views = [CheckmkDataQualityView(
+        name="Compare Host List", category="Data Quality",
+        endpoint="checkmk_data_quality",
+        menu_icon_type='fa', menu_icon_value='fa-check-square-o')]
+    for view, name, endpoint in (
+            (CheckmkUppercaseScanView, "Uppercase Hostnames", "checkmk_dq_uppercase"),
+            (CheckmkNonFqdnScanView, "Hosts without FQDN", "checkmk_dq_non_fqdn"),
+            (CheckmkNotInSyncerScanView, "Hosts not in the Syncer",
+             "checkmk_dq_not_in_syncer")):
+        views.append(view(name=name, category="Data Quality", endpoint=endpoint,
+                          menu_icon_type='fa', menu_icon_value=view.scan['icon']))
+    views.append(CheckmkConfigChecksView(
+        name="Configuration Checks", category="Data Quality",
+        endpoint="checkmk_config_checks",
+        menu_icon_type='fa', menu_icon_value='fa-stethoscope'))
+    for view in views:
+        admin.add_view(view)
+    return views
 
 
 def register_admin_views(admin):
@@ -127,21 +165,6 @@ def register_admin_views(admin):
         endpoint="checkmk_test_folder_scope",
         menu_icon_type='fa',
         menu_icon_value='fa-folder-open',
-    ))
-    admin.add_sub_category(name="Pools", parent_name="Checkmk")
-    add(hosts, CheckmkFolderPoolView(
-        CheckmkFolderPool,
-        name="Folder Pools",
-        category="Pools",
-        menu_icon_type='fa',
-        menu_icon_value='fa-folder-open',
-    ))
-    add(hosts, CheckmkSitePoolView(
-        CheckmkSitePool,
-        name="Site Pools",
-        category="Pools",
-        menu_icon_type='fa',
-        menu_icon_value='fa-server',
     ))
     above += hosts
     #.
@@ -250,35 +273,22 @@ def register_admin_views(admin):
     #   .-- Check and debug
     checks = []
     _add_divider(admin, list(above), checks)
+    admin.add_sub_category(name="Debug", parent_name="Checkmk")
     add(checks, CheckmkFolderView(
         name="Folders and Folder Options",
-        category="Checkmk",
+        category="Debug",
         endpoint="checkmk_folders",
         menu_icon_type='fa',
         menu_icon_value='fa-folder',
     ))
     add(checks, CheckmkUserGenerationPreviewView(
         name="Preview Generated Users",
-        category="Checkmk",
+        category="Debug",
         endpoint="checkmk_user_generation_preview",
         menu_icon_type='fa',
         menu_icon_value='fa-eye',
     ))
-    admin.add_sub_category(name="Data Quality", parent_name="Checkmk")
-    add(checks, CheckmkDataQualityView(
-        name="Data Quality Check",
-        category="Data Quality",
-        endpoint="checkmk_data_quality",
-        menu_icon_type='fa',
-        menu_icon_value='fa-check-square-o',
-    ))
-    add(checks, CheckmkConfigChecksView(
-        name="Configuration Checks",
-        category="Data Quality",
-        endpoint="checkmk_config_checks",
-        menu_icon_type='fa',
-        menu_icon_value='fa-stethoscope',
-    ))
+    checks += _data_quality_views(admin)
     admin.add_sub_category(name="Cleanups", parent_name="Checkmk")
     add(checks, CheckmkFolderPermissionsCleanupView(
         name="Folder Permissions",
@@ -291,6 +301,7 @@ def register_admin_views(admin):
         CheckmkObjectCache, name="Cache", category="Checkmk",
         menu_icon_type='fa', menu_icon_value='fa-th',
     ))
+    _add_pool_views(admin, above + checks)
     #.
     #   .-- Checkmk Server, a module of its own below Checkmk
     admin.add_sub_category(name="Checkmk Server", parent_name="Modules")

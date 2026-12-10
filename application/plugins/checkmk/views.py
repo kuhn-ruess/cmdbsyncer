@@ -25,7 +25,7 @@ from flask_admin.contrib.mongoengine.filters import (
     BooleanEqualFilter,
     FilterLike,
 )
-from flask import redirect, url_for, request, render_template, flash
+from flask import abort, redirect, url_for, request, render_template, flash
 
 from flask_login import current_user
 from application import app
@@ -3846,6 +3846,10 @@ class CheckmkDataQualityView(_DataQualityAccess, BaseView):
     the Checkmk section.
     """
 
+    # An account-wide scan of its own menu entry, None for the host list
+    # compare: finder in data_quality, result key, title, intro, button
+    scan = {}
+
     @staticmethod
     def _template_scope():
         """The current user's CMDB-template allowlist, None = unrestricted."""
@@ -3864,6 +3868,7 @@ class CheckmkDataQualityView(_DataQualityAccess, BaseView):
             'admin/checkmk_data_quality.html',
             accounts=accounts,
             selected_account=selected_account,
+            scan=self.scan,
             report=report,
             templates=cmdb_template_names(self._template_scope())
             if report or (extra or {}).get('not_in_syncer') else [],
@@ -3928,43 +3933,27 @@ class CheckmkDataQualityView(_DataQualityAccess, BaseView):
 
         return self._render(accounts, account_name, report)
 
-    def _account_scan(self, finder_name, render_key):
-        """
-        Run an account-wide scan (uppercase / non-FQDN names) using the named
-        finder in ``data_quality`` and render its result under ``render_key``.
-        """
+    @expose('/scan', methods=['POST'])
+    def run_scan(self):
+        """Run the account-wide scan of this page and show its result."""
         # pylint: disable=import-outside-toplevel
         from . import data_quality
         from .cmk2 import CmkException
 
         accounts = self._accounts()
         account_name = request.form.get('account')
+        if not self.scan:
+            abort(404)
         if account_name not in accounts:
             flash('Select a Checkmk account first', 'error')
             return redirect(self.get_url('.index'))
-
         try:
-            result = getattr(data_quality, finder_name)(account_name)
+            result = getattr(data_quality, self.scan['finder'])(account_name)
         except CmkException as error:
             flash(f"Checkmk request failed: {error}", 'error')
             return self._render(accounts, account_name)
-
-        return self._render(accounts, account_name, extra={render_key: result})
-
-    @expose('/uppercase_scan', methods=['POST'])
-    def uppercase_scan(self):
-        """List the account's monitored hosts whose name contains uppercase."""
-        return self._account_scan('find_uppercase_hosts', 'uppercase')
-
-    @expose('/non_fqdn_scan', methods=['POST'])
-    def non_fqdn_scan(self):
-        """List the account's monitored hosts that are not an FQDN (no dot)."""
-        return self._account_scan('find_non_fqdn_hosts', 'non_fqdn')
-
-    @expose('/not_in_syncer_scan', methods=['POST'])
-    def not_in_syncer_scan(self):
-        """List the account's monitored hosts the Syncer has no host for."""
-        return self._account_scan('find_hosts_not_in_syncer', 'not_in_syncer')
+        return self._render(accounts, account_name,
+                            extra={self.scan['key']: result})
 
     @expose('/assign_template', methods=['POST'])
     def assign_template(self):
@@ -4039,6 +4028,36 @@ class CheckmkDataQualityView(_DataQualityAccess, BaseView):
             msg += f"; skipped {len(result['skipped'])} already-existing host(s)"
         flash(msg + '.', 'success')
         return redirect(self.get_url('.index'))
+
+
+class CheckmkUppercaseScanView(CheckmkDataQualityView):
+    """The monitored hosts of an account with uppercase letters"""
+    scan = {'finder': 'find_uppercase_hosts', 'key': 'uppercase',
+            'title': 'Uppercase Hostnames', 'icon': 'fa-font',
+            'intro': 'Lists the hosts a Checkmk account monitors whose name '
+                     'has uppercase letters. Changes nothing.'}
+
+    @expose('/', methods=['GET'])
+    def index(self):
+        """The account picker"""
+        return self._render(self._accounts())
+
+
+class CheckmkNonFqdnScanView(CheckmkUppercaseScanView):
+    """The monitored hosts of an account without a domain part"""
+    scan = {'finder': 'find_non_fqdn_hosts', 'key': 'non_fqdn',
+            'title': 'Hosts without FQDN', 'icon': 'fa-globe',
+            'intro': 'Lists the hosts a Checkmk account monitors whose name '
+                     'has no domain part. Changes nothing.'}
+
+
+class CheckmkNotInSyncerScanView(CheckmkUppercaseScanView):
+    """The monitored hosts of an account the Syncer has no host for"""
+    scan = {'finder': 'find_hosts_not_in_syncer', 'key': 'not_in_syncer',
+            'title': 'Hosts not in the Syncer', 'icon': 'fa-plus-square',
+            'intro': 'Lists the hosts a Checkmk account monitors that the '
+                     'Syncer has no host for. Selected ones can be taken '
+                     'over into the Syncer.'}
 
 
 class CheckmkFolderPermissionsCleanupView(BaseView):

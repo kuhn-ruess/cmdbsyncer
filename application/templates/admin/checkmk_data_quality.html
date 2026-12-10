@@ -28,7 +28,11 @@
 
 {% block body %}
 <div class="container mt-4">
-    <h3>Checkmk Data Quality Check</h3>
+    {% if scan %}
+    <h3>{{ scan.title }}</h3>
+    <p>{{ scan.intro }}</p>
+    {% else %}
+    <h3>Compare Host List</h3>
     <p>
         Provide a list of hostnames — paste them into the text box or upload a
         CSV — and check them against a Checkmk account's monitoring data. For
@@ -40,12 +44,36 @@
         afterwards. Checking itself changes nothing in Checkmk.
     </p>
 
+    {% endif %}
+
     {% if not accounts %}
     <div class="alert alert-warning">
         No enabled Checkmk (cmkv2) account found. Create one first.
     </div>
     {% endif %}
 
+    {% if scan %}
+    <form method="POST" action="{{ url_for('.run_scan') }}" class="card app-card mb-4">
+        <div class="card-body">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+            <div class="form-group">
+                <label for="scan_account">Checkmk account</label>
+                <select class="form-control" id="scan_account" name="account" required>
+                    <option value="">— select account —</option>
+                    {% for account in accounts %}
+                    <option value="{{ account }}"
+                            {% if account == selected_account %}selected{% endif %}>
+                        {{ account }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <button type="submit" class="btn btn-primary">
+                <i class="fa {{ scan.icon }}"></i> Scan
+            </button>
+        </div>
+    </form>
+    {% else %}
     <form method="POST" action="{{ url_for('.index') }}" enctype="multipart/form-data"
           class="card app-card mb-4">
         <div class="card-body">
@@ -87,45 +115,7 @@
         </div>
     </form>
 
-    <hr class="my-4"/>
-
-    {# Account-wide checks — no host list needed, unrelated to the CSV/paste check above. #}
-    <form method="POST" action="{{ url_for('.uppercase_scan') }}"
-          class="card app-card mb-4">
-        <div class="card-header">Account-wide checks</div>
-        <div class="card-body">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-            <p class="text-muted">
-                Scan a Checkmk account for hosts with uppercase letters,
-                without a fully-qualified name, or that the Syncer does not
-                know.
-            </p>
-            <div class="form-group">
-                <label for="scan_account">Checkmk account</label>
-                <select class="form-control" id="scan_account" name="account" required>
-                    <option value="">— select account —</option>
-                    {% for account in accounts %}
-                    <option value="{{ account }}"
-                            {% if account == selected_account %}selected{% endif %}>
-                        {{ account }}
-                    </option>
-                    {% endfor %}
-                </select>
-            </div>
-            <button type="submit" class="btn btn-outline-secondary"
-                    formaction="{{ url_for('.uppercase_scan') }}">
-                <i class="fa fa-font"></i> Find uppercase names
-            </button>
-            <button type="submit" class="btn btn-outline-secondary"
-                    formaction="{{ url_for('.non_fqdn_scan') }}">
-                <i class="fa fa-globe"></i> Find hosts without FQDN
-            </button>
-            <button type="submit" class="btn btn-outline-secondary"
-                    formaction="{{ url_for('.not_in_syncer_scan') }}">
-                <i class="fa fa-plus-square"></i> Find hosts not in the Syncer
-            </button>
-        </div>
-    </form>
+    {% endif %}
 
     {% if uppercase %}
     <div class="card app-card mb-4">
