@@ -144,7 +144,7 @@
                                 <ul class="list-unstyled mb-1"
                                     style="column-width: 22em; max-height: 20em; overflow-y: auto;">
                                     {% for host in row.hosts %}
-                                    <li class="text-nowrap">{{ host }}</li>
+                                    <li class="text-nowrap">{{ host }}{% if host in row.no_move %} <small class="text-muted" title="Don't Move: an existing host stays in its folder in Checkmk">(only when created)</small>{% endif %}</li>
                                     {% endfor %}
                                 </ul>
                             </details>

@@ -837,6 +837,34 @@ class TestSyncCMK2(unittest.TestCase):
     @patch('application.plugins.checkmk.syncer.Progress')
     @patch('application.plugins.checkmk.syncer.print')
     @patch('application.plugins.checkmk.syncer.log')
+    def test_dont_move_creates_no_folder_for_a_host_that_stays(self, *_mocks):
+        """Don't Move: a host already in Checkmk stays, so its target folder
+        and the options for it are not needed. A new host still gets it."""
+        actions = {'stay': {'move_folder': '/target',
+                            'extra_folder_options': "/target|{'tag_x': 'a'}",
+                            'dont_move': True},
+                   'fresh': {'move_folder': '/fresh', 'dont_move': True}}
+        hosts = {name: (dict(value), {'all': {}, 'filtered': {}})
+                 for name, value in actions.items()}
+        self.syncer.checkmk_hosts = {'stay': {'extensions': {
+            'folder': '/old', 'attributes': {}, 'is_cluster': False}}}
+        with patch.object(self.syncer, 'fetch_checkmk_folders'), \
+             patch.object(self.syncer, 'fetch_checkmk_hosts'), \
+             patch.object(self.syncer, 'calculate_attributes_and_rules',
+                          return_value=hosts), \
+             patch.object(self.syncer, 'update_host'), \
+             patch.object(self.syncer, 'handle_clusters'), \
+             patch.object(self.syncer, 'cleanup_hosts'), \
+             patch.object(self.syncer, 'handle_folders'), \
+             patch.object(self.syncer, 'request', return_value=({}, {})):
+            self.syncer.run()
+        self.assertNotIn('/target', self.syncer.existing_folders)
+        self.assertNotIn('/target', self.syncer.custom_folder_attributes)
+        self.assertIn('/fresh', self.syncer.existing_folders)
+
+    @patch('application.plugins.checkmk.syncer.Progress')
+    @patch('application.plugins.checkmk.syncer.print')
+    @patch('application.plugins.checkmk.syncer.log')
     def test_run_applies_folders_in_limit_mode(self, mock_log, mock_print,
                                                mock_progress):
         """Folder attributes must still be applied when the run is limited to

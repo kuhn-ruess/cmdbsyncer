@@ -43,7 +43,8 @@ def folder_prefixes(path):
 
 
 def _new_folder(path):
-    return {'path': path, 'hosts': [], 'contributions': [],
+    # ``no_move``: hosts with Don't Move, they only land here when created.
+    return {'path': path, 'hosts': [], 'no_move': [], 'contributions': [],
             'attributes': None, 'trace': []}
 
 
@@ -160,6 +161,8 @@ def build_folders(host_results):
                 folder_prefixes(actions.get('create_folder') or ''):
             folders.setdefault(path, _new_folder(path))
         folders[target]['hosts'].append(hostname)
+        if actions.get('dont_move'):
+            folders[target]['no_move'].append(hostname)
         for entry in host_contributions(hostname, actions):
             folders.setdefault(entry['folder'], _new_folder(entry['folder']))
             folders[entry['folder']]['contributions'].append(entry)

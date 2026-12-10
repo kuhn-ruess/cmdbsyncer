@@ -889,7 +889,7 @@ class SyncCMK2(CMK2):
         return db_host.hostname, True, (next_actions, attributes)
 
 
-    def handle_cmk_folder(self, next_actions):
+    def handle_cmk_folder(self, next_actions, stays=False):
         """
         Determine and create the target folder for a host.
 
@@ -898,13 +898,15 @@ class SyncCMK2(CMK2):
 
         Args:
             next_actions (dict): Dictionary of actions for the current host
+            stays (bool): The host exists in Checkmk and has Don't Move: its
+                target folder is neither created nor given its options.
 
         Returns:
             str: Target folder path for the host
         """
         folder = '/'
 
-        if '{' in next_actions.get('extra_folder_options', ''):
+        if not stays and '{' in next_actions.get('extra_folder_options', ''):
             self.handle_extra_folder_options(next_actions['extra_folder_options'])
         if 'create_folder' in next_actions:
             if '{' in next_actions.get('create_folder_extra_folder_options', ''):
@@ -916,12 +918,11 @@ class SyncCMK2(CMK2):
                 self.existing_folders.append(create_folder)
 
         if 'move_folder' in next_actions:
-            # Get the Folder where we move to
-            # We need that even dont_move is set, because could be for the
-            # inital creation
+            # The target is returned even with Don't Move: a new host is
+            # created there. Only a host that stays needs no folder.
             folder = next_actions['move_folder']
 
-            if folder not in self.existing_folders:
+            if not stays and folder not in self.existing_folders:
                 # We may need to create them later
                 self.create_folder(folder)
                 self.existing_folders.append(folder)
@@ -1292,8 +1293,10 @@ class SyncCMK2(CMK2):
                 dont_update_host = next_actions.get('dont_update', False)
                 dont_create_host = next_actions.get('dont_create', False)
 
-                folder = self.handle_cmk_folder(next_actions)
-                export_details.append(("folder", folder))
+                folder = self.handle_cmk_folder(
+                    next_actions, dont_move_host and hostname in self.checkmk_hosts)
+                export_details.append(("folder", self._logged_folder(
+                    hostname, folder, dont_move_host)))
 
 
                 cluster_nodes = [] # if true, we have a cluster
@@ -1810,6 +1813,19 @@ class SyncCMK2(CMK2):
         if current_folder.endswith('/') and current_folder != '/':
             current_folder = current_folder[:-1]
         return current_folder
+
+    def _logged_folder(self, hostname, folder, dont_move_host):
+        """
+        The folder for the export log: with Don't Move an existing host stays
+        where it is in Checkmk, the target only counts for a new host.
+        """
+        cmk_host = self.checkmk_hosts.get(hostname)
+        if not dont_move_host or not cmk_host:
+            return folder
+        current = self._normalize_cmk_folder(cmk_host['extensions']['folder'])
+        if current == folder:
+            return folder
+        return f"{current} (Don't Move, target {folder})"
 
     def _move_host_if_needed(self, hostname, current_folder, folder, dont_move_host):
         """

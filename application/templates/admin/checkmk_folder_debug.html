@@ -137,7 +137,7 @@
         <div class="card-body">
             {% if folder.hosts %}
             {% for hostname in folder.hosts %}
-            <a href="{{ url_for('host.debug', hostname=hostname) }}">{{ hostname }}</a>{% if not loop.last %}, {% endif %}
+            <a href="{{ url_for('host.debug', hostname=hostname) }}">{{ hostname }}</a>{% if hostname in folder.no_move %} <small class="text-muted" title="Don't Move: an existing host stays in its folder in Checkmk">(only when created)</small>{% endif %}{% if not loop.last %}, {% endif %}
             {% endfor %}
             {% else %}
             <span class="text-muted">No host lands directly in this folder.</span>
