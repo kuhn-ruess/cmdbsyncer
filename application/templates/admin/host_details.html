@@ -1,11 +1,144 @@
 {# Custom Host details template: replaces the default Flask-Admin
    navlinks block with our shared host-tabs partial so the Overview
    page lives in the same tab strip as Edit / Relations / Timeline /
-   Debug. The default <table> render below stays untouched. #}
+   Debug. In CMDB mode the details are grouped into cards: what the
+   host is on top, its attributes, relations and inventory below, the
+   history and technical fields folded at the end. Without CMDB mode
+   the default <table> render stays. #}
 {% extends 'admin/model/details.html' %}
 
 {% block navlinks %}
   {% with host=model, active='overview', cmdb_mode=config.get('CMDB_MODE', False) %}
   {% include 'admin/_host_tabs.html' with context %}
   {% endwith %}
+{% endblock %}
+
+{% macro value(column) -%}{{ get_value(model, column) }}{%- endmacro %}
+
+{% block details_search %}
+  {% if not config.get('CMDB_MODE', False) %}{{ super() }}{% endif %}
+{% endblock %}
+
+{% block details_table %}
+{% if not config.get('CMDB_MODE', False) %}
+  {{ super() }}
+{% else %}
+{% set shown = dict(details_columns) %}
+<style>
+.cmdb-details .app-card { padding: 0.75rem 1rem; margin-bottom: 1rem; }
+.cmdb-details .cmdb-card-title {
+    font-weight: 600; margin-bottom: 0.5rem;
+    display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+}
+.cmdb-details .cmdb-facts { display: flex; flex-wrap: wrap; gap: 0.5rem 2rem; }
+.cmdb-details .cmdb-fact { min-width: 9rem; }
+.cmdb-details .cmdb-fact-label {
+    font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em;
+    color: var(--surface-muted, #6c757d);
+}
+.cmdb-details details > summary { cursor: pointer; font-weight: 600; }
+.cmdb-details .cmdb-tech td:first-child { width: 12rem; font-weight: 600; }
+</style>
+<div class="cmdb-details">
+
+  {# What the host is #}
+  <div class="app-card">
+    <div class="cmdb-card-title">
+      <span style="font-size: 1.15rem;">
+        {% if 'object_type' in shown %}{{ value('object_type') }}{% endif %}
+        {{ model.hostname }}
+        {% if model.no_autodelete %}
+        <i class="fa fa-lock text-muted" title="No Autodelete: imports never archive this host"></i>
+        {% endif %}
+      </span>
+      {% if 'lifecycle_state' in shown %}<span>{{ value('lifecycle_state') }}</span>{% endif %}
+    </div>
+    <div class="cmdb-facts">
+      {% for column in ('source_account_name', 'project', 'last_import_seen', 'create_time') %}
+        {% if column in shown and model[column] %}
+        <div class="cmdb-fact">
+          <div class="cmdb-fact-label">{{ shown[column] }}</div>
+          <div>{{ value(column) }}</div>
+        </div>
+        {% endif %}
+      {% endfor %}
+      {% if 'cmdb_templates' in shown and model.cmdb_templates %}
+      <div class="cmdb-fact" style="flex: 1 1 100%;">
+        <div class="cmdb-fact-label">{{ shown['cmdb_templates'] }}</div>
+        <div>{{ value('cmdb_templates') }}</div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  {# Its attributes #}
+  {% if 'labels' in shown %}
+  <div class="app-card">
+    <div class="cmdb-card-title">{{ shown['labels'] }}</div>
+    {{ value('labels') }}
+    {% if 'shadow_labels' in shown and model.shadow_labels %}
+    <div class="cmdb-card-title" style="margin-top: 1rem;">{{ shown['shadow_labels'] }}</div>
+    {{ value('shadow_labels') }}
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if 'relations' in shown %}
+  <div class="app-card">
+    <div class="cmdb-card-title">
+      <span>{{ shown['relations'] }}</span>
+      <a class="btn btn-outline-secondary btn-sm"
+         href="{{ url_for('.relations_graph', obj_id=model.id) }}">
+        <i class="fa fa-sitemap"></i> Graph</a>
+    </div>
+    {{ value('relations') }}
+  </div>
+  {% endif %}
+
+  {% if 'inventory' in shown and model.inventory %}
+  <div class="app-card">
+    <div class="cmdb-card-title">{{ shown['inventory'] }}</div>
+    {{ value('inventory') }}
+  </div>
+  {% endif %}
+
+  {% if 'secrets' in shown %}
+    {% set secrets = value('secrets') %}
+    {% if secrets and 'none</em>' not in secrets %}
+    <div class="app-card">
+      <div class="cmdb-card-title">{{ shown['secrets'] }}</div>
+      {{ secrets }}
+    </div>
+    {% endif %}
+  {% endif %}
+
+  {# History and technical fields, folded #}
+  {% if 'log' in shown and model.log %}
+  <div class="app-card">
+    <details>
+      <summary>{{ shown['log'] }} <span class="text-muted">({{ model.log | length }})</span></summary>
+      <div style="margin-top: 0.5rem;">{{ value('log') }}</div>
+    </details>
+  </div>
+  {% endif %}
+
+  {% set technical = [] %}
+  {% for column in ('folder', 'last_import_sync', 'last_import_id', 'raw', 'cache') %}
+    {% if column in shown and model[column] %}{% set _ = technical.append(column) %}{% endif %}
+  {% endfor %}
+  {% if technical %}
+  <div class="app-card">
+    <details>
+      <summary>Technical details</summary>
+      <table class="table table-sm mb-0 cmdb-tech" style="margin-top: 0.5rem;">
+        {% for column in technical %}
+        <tr><td>{{ shown[column] }}</td><td>{{ value(column) }}</td></tr>
+        {% endfor %}
+      </table>
+    </details>
+  </div>
+  {% endif %}
+
+</div>
+{% endif %}
 {% endblock %}

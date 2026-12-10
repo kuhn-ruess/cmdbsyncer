@@ -3,7 +3,8 @@
      * host    — Host document
      * active  — one of 'overview', 'edit', 'relations', 'timeline',
                  'inventory_tree', 'debug'
-     * cmdb_mode — bool; when False the Relations Graph tab is hidden
+     * cmdb_mode — bool; when False the Relations Graph tab is hidden. It
+       is only shown on the graph page itself, the Overview links to it
 #}
 {% set _id = host.id %}
 <style>
@@ -65,8 +66,10 @@
                 <i class="fa fa-pencil"></i> Edit
             </a>
         </li>
-        {% if cmdb_mode %}
-        <li class="{{ 'active' if active == 'relations' else '' }}">
+        {# The graph opens from the Relations card of the Overview; the tab
+           only shows while it is the open page. #}
+        {% if cmdb_mode and active == 'relations' %}
+        <li class="active">
             <a href="{{ url_for('host.relations_graph', obj_id=_id) }}">
                 <i class="fa fa-sitemap"></i> Relations Graph
             </a>
