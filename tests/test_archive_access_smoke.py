@@ -126,6 +126,11 @@ own = archived('own-2', 'own')
 bulk('hard_delete', own, foreign)
 eq(exists(own), False, 'hard delete of the own host')
 eq(exists(foreign), True, 'hard delete of both keeps the foreign one')
+from application.modules.log.models import LogEntry
+entry = LogEntry.objects(source='host_hard_delete').order_by('-datetime').first()
+eq(entry and entry.affected_hosts, ['own-2'], 'the hard delete is logged with the host')
+eq([d.message for d in entry.details if d.level == 'deleted_by'], ['limited@example.com'],
+   'the log names who deleted it')
 
 # --- hard delete still needs its role
 login('hosts@example.com')

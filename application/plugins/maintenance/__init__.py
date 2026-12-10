@@ -108,14 +108,14 @@ def _purge_archived_hosts(account_filter, purge_days):
 
     print(f"{CC.UNDERLINE}Purge archived hosts older than {purge_days} days"
           f"{CC.ENDC}")
-    purged = 0
-    # Materialize before deleting so removing documents doesn't disturb the
-    # cursor we're iterating.
-    for host in list(Host.objects(**db_filter)):
+    ids = []
+    for host in Host.objects(**db_filter).only('hostname'):
         print(f"{CC.FAIL}  ** {CC.ENDC}Permanently deleting {host.hostname}")
-        host.delete()
-        purged += 1
-    return purged
+        ids.append(host.pk)
+    # One delete, so the log holds one entry for the whole purge
+    if ids:
+        Host.objects(pk__in=ids).delete()
+    return len(ids)
 
 
 def _archive_unseen_hosts(days, account_filter, account_filter_name,

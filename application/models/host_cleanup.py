@@ -72,6 +72,28 @@ def _purge_side_documents(host_ids, hostnames):
         )
 
 
+def _deleted_by():
+    """The user of the web request or MCP session, else the CLI"""
+    # pylint: disable=import-outside-toplevel
+    from flask import has_request_context
+    if has_request_context():
+        from flask_login import current_user
+        email = getattr(current_user, 'email', None)
+        if email:
+            return email
+    return 'CLI'
+
+
+def _log_hard_delete(hostnames):
+    """One log entry naming every host that was permanently deleted."""
+    # pylint: disable=import-outside-toplevel
+    from application import log
+    log.log(f"Permanently deleted {len(hostnames)} host(s)",
+            affected_hosts=hostnames, source="host_hard_delete",
+            details=[('deleted_by', _deleted_by()),
+                     ('hosts', ', '.join(hostnames))])
+
+
 class HostQuerySet(QuerySet):
     """
     Host queryset that cleans up a host's side documents on delete.
@@ -92,6 +114,7 @@ class HostQuerySet(QuerySet):
                       for host in self.clone().only('hostname')]
         result = super().delete(*args, **kwargs)
         if identified:
-            _purge_side_documents([pk for pk, _ in identified],
-                                  [name for _, name in identified])
+            hostnames = [name for _, name in identified]
+            _purge_side_documents([pk for pk, _ in identified], hostnames)
+            _log_hard_delete(hostnames)
         return result
