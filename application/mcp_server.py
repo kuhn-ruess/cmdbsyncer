@@ -272,14 +272,16 @@ def upsert_host(hostname: str, account: str, labels: dict) -> dict:
 
 @mcp.tool()
 def delete_host(hostname: str) -> dict:
-    """Delete *hostname*. Frees a Checkmk folder pool seat if held."""
-    host_obj = _reachable_host(_writing_user(), hostname)
+    """Delete *hostname* like the REST API: it is archived and stays
+    restorable. Frees a Checkmk folder pool seat if held."""
+    user = _writing_user()
+    host_obj = _reachable_host(user, hostname)
     if not host_obj:
         return {'status': 'not_found', 'hostname': hostname}
-    folder = host_obj.folder
-    if folder:
+    if host_obj.soft_delete(reason=f'Deleted via MCP by {user.email}') \
+            and (folder := host_obj.folder):
         CheckmkFolderPool.free_seat_of_folder(folder)
-    host_obj.delete()
+    host_obj.save()
     return {'status': 'deleted', 'hostname': hostname}
 
 

@@ -132,6 +132,8 @@ eq(server.upsert_host('in-scope', 'own', {'a': 'b'})['status'], 'saved', 'upsert
 eq(server.update_host_inventory('in-scope', 'k', {'a': 'b'})['status'], 'saved',
    'inventory in scope')
 eq(server.delete_host('created')['status'], 'deleted', 'delete in scope')
+eq(bool(Host.objects.get(hostname='created').deleted_at), True,
+   'delete archives the host, it stays restorable')
 
 # --- get_account: the unlimited global admin only
 for user in (plain, reader, reading_admin, limited, limited_admin):
