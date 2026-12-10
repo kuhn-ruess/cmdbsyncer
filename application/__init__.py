@@ -772,6 +772,10 @@ def _register_web_layer():  # pylint: disable=too-many-locals,too-many-statement
     admin.add_view(HostArchiveView(Host, name="Archive", endpoint="archive",
                                    category="Objects",
                                    menu_icon_type='fa', menu_icon_value='fa-archive'))
+    from application.models.asset import Asset
+    from application.views.asset import AssetView
+    admin.add_view(AssetView(Asset, name="Assets", endpoint="asset", category="Objects",
+                             menu_icon_type='fa', menu_icon_value='fa-certificate'))
     from application.views.data_quality import DataQualityView
     admin.add_view(DataQualityView(name="Data Quality", endpoint="data_quality",
                                    category="Objects",

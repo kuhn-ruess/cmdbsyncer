@@ -35,6 +35,7 @@ roles = [
   ('approval_bypass', "Skip the approval queue when editing critical labels"),
   ('account', "Account Management"),
   ('project', "Projects"),
+  ('asset', "Assets (software, licenses, contracts)"),
   ('cron', "Cron Groups & Status"),
   ('data_quality', "Data Quality Dashboard"),
   ('log', "Log View"),

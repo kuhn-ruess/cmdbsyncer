@@ -95,6 +95,23 @@
   </div>
   {% endif %}
 
+  {% set assets = admin_view.assets_of(model) %}
+  {% if assets %}
+  <div class="app-card">
+    <div class="cmdb-card-title">Assets</div>
+    <table class="table table-sm mb-0">
+      {% for asset in assets %}
+      <tr>
+        <td>{% if current_user.has_right('asset') %}<a href="{{ url_for('asset.edit_view', id=asset.id) }}">{{ asset.name }}</a>{% else %}{{ asset.name }}{% endif %}</td>
+        <td><span class="badge badge-secondary">{{ asset.asset_type }}</span></td>
+        <td class="text-muted">{{ [asset.vendor, asset.version] | select | join(' ') }}</td>
+        <td class="text-muted">{% if asset.expires %}until {{ asset.expires.isoformat() }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% endif %}
+
   {% if 'inventory' in shown and model.inventory %}
   <div class="app-card">
     <div class="cmdb-card-title">{{ shown['inventory'] }}</div>

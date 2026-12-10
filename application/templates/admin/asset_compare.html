@@ -1,0 +1,75 @@
+{% extends 'admin/master.html' %}
+
+{% macro host_list(names, title, text, css, tick=False) %}
+<div class="app-card" style="padding: 0.75rem 1rem; margin-bottom: 1rem;">
+  <div style="display: flex; align-items: center; justify-content: space-between; gap: 1rem;">
+    <strong>{{ title }} <span class="badge {{ css }}">{{ names | length }}</span></strong>
+    {% if tick and names %}
+    <button type="submit" class="btn btn-primary btn-sm" form="assign_form">
+      <i class="fa fa-plus"></i> Assign ticked hosts</button>
+    {% endif %}
+  </div>
+  <div class="text-muted" style="font-size: 0.9em; margin-bottom: 0.5rem;">{{ text }}</div>
+  {% if names %}
+  <div style="max-height: 40vh; overflow-y: auto;">
+  <table class="table table-sm mb-0">
+    {% for name in names %}
+    <tr>
+      {% if tick %}
+      <td style="width: 2rem;"><input type="checkbox" name="hostnames" value="{{ name }}"
+                                      form="assign_form" checked></td>
+      {% endif %}
+      <td>{{ name }}</td>
+      <td class="text-muted">{{ (result.installed.get(name) or []) | join(', ') }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{% block body %}
+<div class="container-fluid" style="margin-top: 1rem;">
+  <div style="display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap;">
+    <h3>{{ asset.name }}</h3>
+    <a href="{{ url_for('.edit_view', id=asset.id) }}"><i class="fa fa-pencil"></i> Edit</a>
+    <a href="{{ docu_link }}" target="_blank" class="badge badge-light">
+      <i class="fa fa-info-circle"></i> Documentation</a>
+  </div>
+  <p class="text-muted">
+    Compares the hosts the asset is assigned to with the hosts the inventory
+    finds its software on. Sources: {{ sources | join(', ') or 'none registered' }}.
+    {% if asset.seats %}Seats: {{ asset.seats }}.{% endif %}
+  </p>
+
+  {% if not result %}
+  <div class="alert alert-info">
+    Enter the software to look for under <em>Software in the inventory</em>
+    in the asset, e.g. <code>nessus*</code>.
+  </div>
+  {% else %}
+  {% set found = result.confirmed | length + result.not_assigned | length %}
+  {% if asset.seats and found > asset.seats %}
+  <div class="alert alert-danger">
+    The software is found on {{ found }} hosts, the asset has {{ asset.seats }} seat(s).
+  </div>
+  {% endif %}
+  <form id="assign_form" method="POST" action="{{ url_for('.assign_view') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+    <input type="hidden" name="id" value="{{ asset.id }}">
+  </form>
+  {{ host_list(result.not_assigned, 'Found, not assigned',
+     'The inventory finds the software, but the host is not assigned to the asset.',
+     'badge-warning', tick=True) }}
+  {{ host_list(result.not_installed, 'Assigned, not found',
+     'The host is assigned, but its inventory has no matching software.',
+     'badge-warning') }}
+  {{ host_list(result.confirmed, 'Assigned and found',
+     'Assignment and inventory agree.', 'badge-success') }}
+  {{ host_list(result.no_inventory, 'Assigned, no inventory',
+     'No source has inventory data of these hosts, nothing can be compared.',
+     'badge-light') }}
+  {% endif %}
+</div>
+{% endblock %}

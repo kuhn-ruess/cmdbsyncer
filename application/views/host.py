@@ -2402,6 +2402,17 @@ Impact Chain.
             cmdb_mode=app.config.get('CMDB_MODE', False),
         )
 
+    @staticmethod
+    def assets_of(host):
+        """The assets a host is assigned to, for its details"""
+        # pylint: disable=import-outside-toplevel
+        from application.enterprise import has_feature
+        from application.models.asset import Asset
+        if not host.pk or not has_feature('assets'):
+            return []
+        return list(Asset.objects(hosts=host.pk).only(
+            'name', 'asset_type', 'vendor', 'version', 'expires').order_by('name'))
+
     @expose('/relations_graph')
     def relations_graph(self):
         """Render the interactive Relations graph page for one host."""

@@ -100,6 +100,7 @@ not_exported = {
     'CronStats': 'Cronjob run statistics',
     'RunLock': 'Lock of a running export, exists only during the run',
     'FieldApproval': 'Approval queue, tied to live hosts',
+    'Asset': 'Inventory data, references hosts like the hosts themselves',
     'HostInventoryTree': 'Inventory data of a single host',
     'HostLabelEvent': 'Label change history',
     'JiraSchemaCache': 'Rebuilt by jira sync_schema',
