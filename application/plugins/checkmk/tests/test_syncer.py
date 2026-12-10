@@ -837,17 +837,21 @@ class TestSyncCMK2(unittest.TestCase):
     @patch('application.plugins.checkmk.syncer.Progress')
     @patch('application.plugins.checkmk.syncer.print')
     @patch('application.plugins.checkmk.syncer.log')
-    def test_dont_move_creates_no_folder_for_a_host_that_stays(self, *_mocks):
-        """Don't Move: a host already in Checkmk stays, so its target folder
-        and the options for it are not needed. A new host still gets it."""
+    def test_target_folder_only_for_a_host_that_lands_there(self, *_mocks):
+        """A host in Checkmk with Don't Move or Don't Update stays, a missing
+        host with Don't Create is not created: their target folders and the
+        options for them are not needed. A new host still gets its folder."""
         actions = {'stay': {'move_folder': '/target',
                             'extra_folder_options': "/target|{'tag_x': 'a'}",
                             'dont_move': True},
+                   'frozen': {'move_folder': '/frozen', 'dont_update': True},
+                   'skipped': {'move_folder': '/skipped', 'dont_create': True},
                    'fresh': {'move_folder': '/fresh', 'dont_move': True}}
         hosts = {name: (dict(value), {'all': {}, 'filtered': {}})
                  for name, value in actions.items()}
-        self.syncer.checkmk_hosts = {'stay': {'extensions': {
-            'folder': '/old', 'attributes': {}, 'is_cluster': False}}}
+        in_checkmk = {'extensions': {
+            'folder': '/old', 'attributes': {}, 'is_cluster': False}}
+        self.syncer.checkmk_hosts = {'stay': in_checkmk, 'frozen': in_checkmk}
         with patch.object(self.syncer, 'fetch_checkmk_folders'), \
              patch.object(self.syncer, 'fetch_checkmk_hosts'), \
              patch.object(self.syncer, 'calculate_attributes_and_rules',
@@ -858,7 +862,8 @@ class TestSyncCMK2(unittest.TestCase):
              patch.object(self.syncer, 'handle_folders'), \
              patch.object(self.syncer, 'request', return_value=({}, {})):
             self.syncer.run()
-        self.assertNotIn('/target', self.syncer.existing_folders)
+        for folder in ('/target', '/frozen', '/skipped'):
+            self.assertNotIn(folder, self.syncer.existing_folders)
         self.assertNotIn('/target', self.syncer.custom_folder_attributes)
         self.assertIn('/fresh', self.syncer.existing_folders)
 

@@ -898,8 +898,9 @@ class SyncCMK2(CMK2):
 
         Args:
             next_actions (dict): Dictionary of actions for the current host
-            stays (bool): The host exists in Checkmk and has Don't Move: its
-                target folder is neither created nor given its options.
+            stays (bool): The host does not land in its target folder (see
+                _lands_in_target): the folder is neither created nor given
+                its options.
 
         Returns:
             str: Target folder path for the host
@@ -918,8 +919,8 @@ class SyncCMK2(CMK2):
                 self.existing_folders.append(create_folder)
 
         if 'move_folder' in next_actions:
-            # The target is returned even with Don't Move: a new host is
-            # created there. Only a host that stays needs no folder.
+            # The target is returned even when the host does not land there,
+            # the export log and the update compare against it.
             folder = next_actions['move_folder']
 
             if not stays and folder not in self.existing_folders:
@@ -1294,7 +1295,7 @@ class SyncCMK2(CMK2):
                 dont_create_host = next_actions.get('dont_create', False)
 
                 folder = self.handle_cmk_folder(
-                    next_actions, dont_move_host and hostname in self.checkmk_hosts)
+                    next_actions, not self._lands_in_target(hostname, next_actions))
                 export_details.append(("folder", self._logged_folder(
                     hostname, folder, dont_move_host)))
 
@@ -1813,6 +1814,17 @@ class SyncCMK2(CMK2):
         if current_folder.endswith('/') and current_folder != '/':
             current_folder = current_folder[:-1]
         return current_folder
+
+    def _lands_in_target(self, hostname, next_actions):
+        """
+        Whether the host is created in or moved to its target folder: a host
+        in Checkmk only without Don't Update and Don't Move, a missing one
+        only without Don't Create.
+        """
+        if hostname in self.checkmk_hosts:
+            return not next_actions.get('dont_update') and \
+                not next_actions.get('dont_move')
+        return not next_actions.get('dont_create')
 
     def _logged_folder(self, hostname, folder, dont_move_host):
         """
