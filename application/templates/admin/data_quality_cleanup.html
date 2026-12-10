@@ -51,11 +51,24 @@
     </form>
   {% endcall %}
 
+  {% call card('account_hosts', 'Delete all hosts of an account', 'Every host and object an account imported goes to the Archive, e.g. when a new source delivers them under other names. Hosts with No Autodelete and templates stay.') %}
+    <form method="GET" action="{{ url_for('.cleanup') }}#result" class="form-inline" style="gap: 0.5rem;">
+      <input type="hidden" name="op" value="account_hosts">
+      <select class="form-control form-control-sm" name="account" required aria-label="Account">
+        <option value="">Account</option>
+        {% for name in accounts %}
+        <option value="{{ name }}" {% if op == 'account_hosts' and params.account == name %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="fa fa-list"></i> Show affected hosts</button>
+    </form>
+  {% endcall %}
+
   {% if result %}
   <div id="result" class="app-card" style="padding: 0.75rem 1rem; margin-top: 1.25rem;">
     <div style="display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.5rem;">
       <strong>{{ summary }}</strong>
-      {% set changes = result.renamed if op == 'lowercase' else result.hosts %}
+      {% set changes = result.renamed if op == 'lowercase' else (result.archive if op == 'account_hosts' else result.hosts) %}
       {% if changes and current_user.has_right('host') %}
       <form method="POST" action="{{ url_for('.cleanup') }}" onsubmit="return confirm('{{ summary }}. Continue?');">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
@@ -63,6 +76,7 @@
         <input type="hidden" name="field" value="{{ params.field }}">
         <input type="hidden" name="name" value="{{ params.name }}">
         <input type="hidden" name="mode" value="{{ params.mode }}">
+        <input type="hidden" name="account" value="{{ params.account }}">
         <button type="submit" class="btn btn-danger btn-sm"><i class="fa fa-check"></i> Apply</button>
       </form>
       {% elif changes %}
@@ -73,6 +87,24 @@
       {% with renamed=result.renamed, collisions=result.collisions, archived=result.archived %}
         {% include 'admin/data_quality_lowercase_preview.html' %}
       {% endwith %}
+    {% elif op == 'account_hosts' %}
+      {% if not result.archive %}
+      <p class="text-muted" style="margin: 0;">Nothing to do.</p>
+      {% else %}
+      <div class="table-responsive" style="max-height: 50vh; overflow-y: auto;">
+      <table class="table table-sm">
+        <thead><tr><th>Host</th></tr></thead>
+        <tbody>
+        {% for hostname in result.archive[:list_limit] %}
+          <tr><td>{{ hostname }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% if result.archive|length > list_limit %}
+      <p class="text-muted" style="margin: 0;">First {{ list_limit }} of {{ result.archive|length }} hosts shown.</p>
+      {% endif %}
+      {% endif %}
     {% elif not result.hosts %}
       <p class="text-muted" style="margin: 0;">Nothing to do.</p>
     {% else %}

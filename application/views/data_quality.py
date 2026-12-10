@@ -58,7 +58,8 @@ _TEMPLATE_MODES = {
 }
 
 
-_CLEANUPS = ('lowercase', 'empty_labels', 'template_labels', 'attribute')
+_CLEANUPS = ('lowercase', 'empty_labels', 'template_labels', 'attribute',
+             'account_hosts')
 _CLEANUP_LIST_LIMIT = 500
 
 
@@ -72,12 +73,44 @@ def _run_cleanup(op, params, apply):
         return {'hosts': hm.remove_empty_labels(apply=apply)}
     if op == 'template_labels':
         return {'hosts': hm.remove_template_labels(apply=apply)}
+    if op == 'account_hosts':
+        return _archive_account_hosts(params['account'], apply)
     return {'hosts': hm.remove_attribute(params['field'], params['name'],
                                          params['mode'], apply=apply)}
 
 
+def _archive_account_hosts(account_name, apply):
+    """
+    The hosts and objects an account imported, archived when ``apply``.
+    Hosts with No Autodelete and templates stay. For a source that now
+    delivers the same hosts under other names.
+    """
+    # pylint: disable=import-outside-toplevel
+    from application.views.host import _scope_hosts_to_user, archive_hosts
+    account = Account.objects(name=account_name).first()
+    if not account:
+        raise ValueError("Pick an account")
+    hosts = _scope_hosts_to_user(Host.objects(
+        source_account_id=str(account.id), deleted_at__exists=False,
+        object_type__ne='template'))
+    archive = list(hosts.filter(no_autodelete__ne=True).order_by('hostname'))
+    kept = hosts.filter(no_autodelete=True).count()
+    if apply:
+        archive_hosts(archive, f'All hosts of account {account.name} deleted '
+                               f'(by {current_user.email})')
+    return {'account': account.name, 'kept': kept,
+            'archive': [host.hostname for host in archive]}
+
+
 def _cleanup_summary(op, result, applied):
     """One line about what a cleanup does or did."""
+    if op == 'account_hosts':
+        verb = 'Moved' if applied else 'Would move'
+        text = (f"{verb} {len(result['archive'])} host(s) of account "
+                f"{result['account']} to the Archive")
+        if result['kept']:
+            text += f", {result['kept']} with No Autodelete stay"
+        return text
     if op == 'lowercase':
         verb = 'Renamed' if applied else 'Would rename'
         text = f"{verb} {len(result['renamed'])} host(s)"
@@ -555,6 +588,7 @@ class DataQualityView(BaseView):
             'field': request.values.get('field', 'labels'),
             'name': request.values.get('name', '').strip(),
             'mode': request.values.get('mode', 'exact'),
+            'account': request.values.get('account', ''),
         }
         if op and op not in _CLEANUPS:
             abort(404)
@@ -592,6 +626,7 @@ class DataQualityView(BaseView):
             list_limit=_CLEANUP_LIST_LIMIT,
             host_list_url=url_for('host.index_view'),
             archive_list_url=archive_list_url,
+            accounts=[account.name for account in Account.objects.only('name').order_by('name')],
             cmdb_mode=app.config.get('CMDB_MODE'),
             docu_link=docu_links['data_cleanup'],
         )
