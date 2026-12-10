@@ -175,7 +175,7 @@ rule_types = [
 #   .-- Filter
 filter_actions = [
     ('whitelist_attribute',
-        "Whitelist Attribute (Use e.g. NAME* for everyhing starting with NAME)"),
+        "Whitelist Attribute (one or a list; NAME* for everything starting with NAME)"),
     ('whitelist_attribute_value',
         "Whitelist Attribute with Value (Use of Wildcard like in Attribute with *)"),
     ('ignore_hosts', "Ignore Matching Hosts"),

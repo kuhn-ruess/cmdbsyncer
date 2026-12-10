@@ -2,7 +2,18 @@
 """
 Filter
 """
+import re
+
 from application.modules.rule.rule import Rule
+
+
+def whitelist_names(value):
+    """
+    The attribute names of a Whitelist Attribute outcome: one or a list,
+    split by line breaks or commas.
+    """
+    return [name.strip() for name in re.split(r'[\n,]', value or '') if name.strip()]
+
 
 class Filter(Rule):
     """
@@ -31,7 +42,8 @@ class Filter(Rule):
         """
         for outcome in rule_outcomes:
             if outcome['action'] == 'whitelist_attribute':
-                self._whitelist_attribute(outcome['attribute_name'], outcomes)
+                for name in whitelist_names(outcome['attribute_name']):
+                    self._whitelist_attribute(name, outcomes)
 
             if outcome['action'] == 'whitelist_attribute_value':
                 search_value = outcome['attribute_name']

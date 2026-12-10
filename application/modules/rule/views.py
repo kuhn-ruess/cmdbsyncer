@@ -10,7 +10,7 @@ from mongoengine.errors import NotUniqueError
 
 from flask import flash
 
-from wtforms import HiddenField, StringField
+from wtforms import HiddenField, StringField, TextAreaField
 from flask_login import current_user
 from flask_admin.form import rules
 from markupsafe import Markup, escape
@@ -711,17 +711,15 @@ class FiltereModelView(DefaultModelView):
         Update elements
         """
         base_config = dict(self.form_subdocuments)
-        base_config.update({
-            'outcomes': {
-                'form_subdocuments' : {
-                    '': {
-                        'form_overrides' : {
-                            'attribute_name': StringField,
-                        }
-                    },
-                }
-            }
-        })
+        # A subclass may bring its own outcome form. A Whitelist Attribute
+        # takes one name or a whole list, pasted one per line.
+        base_config.setdefault('outcomes', {'form_subdocuments': {'': {
+            'form_overrides': {'attribute_name': TextAreaField},
+            'form_widget_args': {'attribute_name': {'rows': 3}},
+            'form_args': {'attribute_name': {'description': (
+                'Whitelist Attribute: one name or a list, one per line or comma '
+                'separated.')}},
+        }}})
         self.form_subdocuments = base_config
 
         super().__init__(model, **kwargs)

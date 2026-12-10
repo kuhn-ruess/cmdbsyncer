@@ -2338,6 +2338,7 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
         """
         # pylint: disable=import-outside-toplevel
         from application.modules.rule.models import FilterAction
+        from application.modules.rule.filter import whitelist_names
         rule = filter_model.objects(name=APPLY_FILTER_RULE_NAME).first()
         if not rule:
             rule = filter_model()
@@ -2349,8 +2350,9 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
             rule.conditions = []
             rule.outcomes = []
             rule.enabled = True
-        already = {outcome.attribute_name for outcome in rule.outcomes
-                   if outcome.action == 'whitelist_attribute'}
+        already = {name for outcome in rule.outcomes
+                   if outcome.action == 'whitelist_attribute'
+                   for name in whitelist_names(outcome.attribute_name)}
         if key in already:
             return f"'{key}' already passes filter rule {rule.name}"
         action = FilterAction()

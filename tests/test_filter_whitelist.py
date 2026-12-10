@@ -21,3 +21,8 @@ class WhitelistTest(unittest.TestCase):
         self.assertEqual(_outcomes({'a': 0}, 'a'), {'a': 0})
         self.assertEqual(_outcomes({'a': False}, 'a'), {'a': False})
         self.assertEqual(_outcomes({'a': 'x'}, 'a'), {'a': 'x'})
+
+    def test_a_pasted_list_lets_every_name_through(self):
+        attributes = {'os': 'linux', 'site': 'a', 'team_x': '1', 'team_y': '2', 'other': 'no'}
+        self.assertEqual(_outcomes(attributes, 'os\r\nsite, team_*\n\n'),
+                         {'os': 'linux', 'site': 'a', 'team_x': '1', 'team_y': '2'})
