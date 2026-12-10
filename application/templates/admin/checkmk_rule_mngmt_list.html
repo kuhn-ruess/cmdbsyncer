@@ -23,8 +23,9 @@
   /* Flask-Admin renders one cell per column; constrain the cell too,
      so the column itself stops growing past 720px even when the row
      is otherwise narrow. */
-  .table th[class*="column-render_cmk_rule_mngmt"],
-  .table td[class*="column-render_cmk_rule_mngmt"] {
+  .table th.col-render_cmk_rule_mngmt,
+  .table td.col-render_cmk_rule_mngmt {
+    min-width: 320px;
     max-width: 720px;
     word-break: break-word;
     overflow-wrap: anywhere;

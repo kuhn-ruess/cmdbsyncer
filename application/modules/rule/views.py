@@ -300,6 +300,15 @@ def _render_list_source(model):
                 ''')
 
 
+def _render_without_conditions(ignored):
+    """A rule matching every host, with the number of conditions it ignores."""
+    html = '<span class="badge badge-warning">All hosts</span>'
+    if ignored:
+        html += (f'<br><small class="text-muted text-nowrap">'
+                 f'{ignored} condition{"" if ignored == 1 else "s"} ignored</small>')
+    return Markup(html)
+
+
 def _render_full_conditions(_view, _context, model, _name):
     """
     Render full condition set which contains host or labels
@@ -307,6 +316,9 @@ def _render_full_conditions(_view, _context, model, _name):
     if is_list_rule(model):
         # Conditions left over from the per host source do not apply
         return _render_list_source(model)
+    if getattr(model, 'condition_typ', None) == 'anyway':
+        # The conditions are ignored, showing them would suggest they apply.
+        return _render_without_conditions(len(model.conditions or []))
     # Rules created programmatically or via JSON import may carry None in
     # the negate booleans or match-type fields — render them like their
     # defaults instead of raising a KeyError that breaks the whole list view.
