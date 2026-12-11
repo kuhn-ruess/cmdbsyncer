@@ -47,7 +47,7 @@ trap 'rm -f "$LOG"' EXIT
 # Git exports these to hooks. Tests that run git themselves would otherwise act on
 # this repository instead of their own temp repos.
 if ! env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX \
-        "$PYTHON_BIN" run_tests.py "${ARGS[@]}" > "$LOG" 2>&1; then
+        "$PYTHON_BIN" run_tests.py ${ARGS[@]+"${ARGS[@]}"} > "$LOG" 2>&1; then
     cat "$LOG"
     echo
     echo "Tests failed, push aborted."
