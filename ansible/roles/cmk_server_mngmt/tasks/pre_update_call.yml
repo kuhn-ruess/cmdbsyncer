@@ -43,8 +43,13 @@
   ansible.builtin.fail:
     msg: >-
       {% if pre_update_result is failed %}
-      {{ cmk_pre_update_url }} answered HTTP {{ pre_update_result.status | default('no answer') }}:
-      {{ (pre_update_result.content | default(pre_update_result.msg | default(''))) | truncate(500) }}
+      {% if (pre_update_result.status | default(-1) | int) > 0 %}
+      {{ cmk_pre_update_url }} answered HTTP {{ pre_update_result.status }}:
+      {{ (pre_update_result.content | default('', true)) | truncate(500) }}
+      {{ pre_update_result.msg | default('') }}
+      {% else %}
+      {{ cmk_pre_update_url }} not reachable: {{ pre_update_result.msg | default('no answer') }}
+      {% endif %}
       {% else %}
       {{ cmk_pre_update_url }}: {{ cmk_pre_update_success_field }} is
       '{{ pre_update_found }}', expected '{{ cmk_pre_update_success_value }}'.
