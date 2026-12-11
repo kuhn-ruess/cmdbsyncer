@@ -37,5 +37,10 @@ class CustomAttributeRule(Rule):
                 attribute_value = render_jinja(attribute_value, mode="nullify",
                                              **self.first_match_variables(),
                                              HOSTNAME=self.hostname, **self.attributes)
+            if attribute_value is None or (isinstance(attribute_value, str)
+                                           and not attribute_value.strip()):
+                # An empty value is no value: the attribute is not set, so a
+                # lookup without a hit leaves no empty label behind.
+                continue
             outcomes[outcome['attribute_name']] = attribute_value
         return outcomes
