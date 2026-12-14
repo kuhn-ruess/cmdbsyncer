@@ -75,6 +75,14 @@ check(url, 302, method='post', data={
     'template_id': [str(tpl_a.id), str(tpl_b.id)]})
 eq((names('srv05'), names('srv06')), (['tpl_a', 'tpl_b'], []), 'templates for ticked hosts')
 
+# Hosts without templates: the hosts of hidden accounts are left out
+make('srv20').update(set__source_account_name='acc_a')
+make('srv21').update(set__source_account_name='acc_b')
+page = check(url + '?untemplated=1&hide_account=acc_a&hide_account=',
+             200).get_data(as_text=True)
+eq(('value="srv20"' in page, 'value="srv21"' in page, 'value="srv06"' in page),
+   (False, True, False), 'hosts of hidden accounts left out')
+
 # Pasted CSV: only the hostname column counts, names lowercased like the import
 app.config['LOWERCASE_HOSTNAMES'] = True
 make('srv07')

@@ -312,6 +312,8 @@ pre.syncer-code {
     --surface-text:    #ebdbb2;
     --surface-muted:   #a89984;
     --debug-key:     #8ec07c;
+    --chip-on-fg:    #fabd2f;
+    --chip-on-bg:    #4a3f22;
     --debug-row-hit: #2d4a2d;
 }
 
