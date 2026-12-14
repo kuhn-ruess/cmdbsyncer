@@ -3989,6 +3989,26 @@ class CheckmkDataQualityView(_DataQualityAccess, BaseView):
         flash(msg + '.', 'success')
         return redirect(self.get_url('.index'))
 
+    @expose('/restore_archived', methods=['POST'])
+    def restore_archived(self):
+        """Restore the selected hosts from the Archive, as the Archive does."""
+        # pylint: disable-next=import-outside-toplevel
+        from application.views.host import _scope_hosts_to_user, _restore_reason
+        if not current_user.has_right('host'):
+            flash('You need the Hosts right to restore hosts', 'error')
+            return redirect(self.get_url('.index'))
+        names = [h for h in request.form.getlist('archived_hosts') if h.strip()]
+        restored = 0
+        reason = _restore_reason()
+        for host in _scope_hosts_to_user(
+                Host.objects(hostname__in=names, deleted_at__exists=True)):
+            if host.restore(reason=reason):
+                host.save()
+                restored += 1
+        flash(f'Restored {restored} host(s) from the Archive. The next Checkmk '
+              'export manages them again.', 'success')
+        return redirect(self.get_url('.index'))
+
     @expose('/create_missing', methods=['POST'])
     def create_missing(self):
         """Create the selected missing hosts as internal-CMDB objects."""
