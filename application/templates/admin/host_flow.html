@@ -1,0 +1,364 @@
+{% extends 'admin/master.html' %}
+
+{% block body %}
+<style>
+.flow-wrap { max-width: 1400px; margin: 1.25rem auto; }
+.flow-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 1rem; }
+.flow-modes a { text-decoration: none; }
+.flow-graph { width: 100%; display: block; margin-bottom: 1rem; border-radius: 6px;
+              border: 1px solid var(--surface-border, #e3e6ea); background: var(--surface-bg, #fbfbfc); }
+.flow-graph .node { cursor: pointer; }
+.flow-graph .node circle { stroke: var(--surface-bg, #fff); stroke-width: 2; }
+.flow-graph .node.effect circle { fill: #3498db; }
+.flow-graph .node.quiet circle { fill: #95a5a6; }
+.flow-graph .node.skipped circle { fill: none; stroke: #95a5a6; stroke-dasharray: 4 3; }
+.flow-graph .node.drop circle { fill: #e74c3c; }
+.flow-graph .node.pass circle { fill: #27ae60; }
+.flow-graph .node.end circle { fill: #8e44ad; }
+.flow-graph .end-title { font-size: 14px; }
+.flow-graph .end-summary { font-size: 13px; font-family: monospace; }
+.flow-graph .node.selected circle { stroke: var(--surface-text, #1a1a1a); stroke-width: 3; }
+.flow-graph .node .glyph { font-family: FontAwesome; font-size: 16px; fill: #fff; pointer-events: none; }
+.flow-graph .node.skipped .glyph { fill: #95a5a6; }
+.flow-graph .title { font-size: 11px; font-weight: 600; fill: var(--surface-text, #222); }
+.flow-graph .summary { font-size: 10.5px; fill: var(--surface-muted, #6c757d); }
+.flow-graph .edge { stroke: var(--surface-muted, #7f8c8d); stroke-width: 1.5; fill: none; }
+.flow-graph .edge.skipped { stroke-dasharray: 4 3; opacity: 0.6; }
+.flow-graph .edge.drop { stroke: #e74c3c; }
+.flow-graph .arrowhead { fill: var(--surface-muted, #7f8c8d); }
+.flow-graph .arrowhead.drop { fill: #e74c3c; }
+.flow-detail { display: none; }
+.flow-detail.open { display: block; }
+.flow-rule { border: 1px solid var(--surface-border, #dee2e6); border-radius: 6px;
+             background: var(--surface-subtle, #f8f9fa); padding: 0.4rem 0.75rem; margin-bottom: 0.4rem; }
+.flow-rule table { margin: 0.25rem 0 0; font-size: 0.875rem; }
+.flow-rule td { padding: 0.1rem 0.75rem 0.1rem 0; vertical-align: top; border: 0;
+                color: var(--surface-text, #212529); }
+.flow-rule td.key { color: var(--debug-key, #1abc9c); font-family: monospace; white-space: nowrap; }
+.flow-rule td.value { font-family: monospace; word-break: break-word; }
+.flow-muted { color: var(--surface-muted, #6c757d); }
+.flow-rule tr.flow-muted td { color: var(--surface-muted, #6c757d); opacity: 0.75; }
+.flow-facts { margin: 0; }
+.flow-facts dt { color: var(--surface-muted, #6c757d); font-weight: normal; }
+</style>
+
+{% with active='flow' %}
+{% include 'admin/_host_tabs.html' with context %}
+{% endwith %}
+
+{% set module_label = (modes | selectattr(0, 'equalto', mode) | map(attribute=1) | first) if mode else '' %}
+
+<div class="container-fluid flow-wrap">
+  <div class="flow-modes">
+    <span class="small flow-muted mr-1">Way to</span>
+    {% for key, label in modes %}
+    <a href="{{ url_for('.flow', obj_id=host.id, mode=key) }}" class="toggle-chip">
+      <input type="checkbox" {% if key == mode %}checked{% endif %} disabled aria-hidden="true">
+      <span>{{ label }}</span></a>
+    {% endfor %}
+    {% if ansible_projects %}
+    <form method="GET" action="{{ url_for('.flow') }}" class="form-inline ml-2" style="gap: 0.4rem;">
+      <input type="hidden" name="obj_id" value="{{ host.id }}"/>
+      <input type="hidden" name="mode" value="ansible_host"/>
+      <select class="form-control form-control-sm" name="ansible_project" aria-label="Ansible project"
+              onchange="this.form.submit()">
+        {% for name in ansible_projects %}
+        <option value="{{ name }}" {% if name == ansible_project %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </form>
+    {% endif %}
+    <a href="{{ docu_link }}" target="_blank" class="badge badge-light ml-auto">
+      <i class="fa fa-info-circle"></i> Documentation</a>
+  </div>
+
+  {% if flow and flow.error %}
+  <div class="alert alert-danger">{{ flow.error }}</div>
+  {% endif %}
+
+  {# The stages of the way: key, FontAwesome glyph, title, summary, state #}
+  {% set stages = [
+      {'key': 'source', 'glyph': '\uf1c0', 'title': 'Source',
+       'summary': origin.account or ('managed in the Syncer' if origin.native else 'GUI or API'),
+       'state': 'effect'},
+      {'key': 'import', 'glyph': '\uf246', 'title': 'Import name',
+       'summary': 'renamed' if origin.import_name else 'as delivered',
+       'state': 'effect' if origin.import_name else 'quiet'},
+      {'key': 'templates', 'glyph': '\uf24d', 'title': 'Templates',
+       'summary': ('adds ' ~ origin.template_adds ~ (' attribute' if origin.template_adds == 1 else ' attributes'))
+                  if origin.templates else 'none',
+       'state': 'effect' if origin.template_adds else 'quiet'},
+  ] %}
+  {% if flow and not flow.error %}
+  {% for step in flow.steps %}
+    {% if step.skipped %}
+      {% set item = {'summary': 'skipped', 'state': 'skipped'} %}
+    {% elif step.drops %}
+      {% set item = {'summary': 'not exported', 'state': 'drop'} %}
+    {% elif step.rules %}
+      {% set rules = step.rules | length %}
+      {% set item = {'summary': rules ~ (' rule, ' if rules == 1 else ' rules, ')
+                                ~ step.changes ~ (' change' if step.changes == 1 else ' changes'),
+                     'state': 'effect'} %}
+    {% else %}
+      {% set item = {'summary': 'no change', 'state': 'quiet'} %}
+    {% endif %}
+    {% set _ = item.update({'key': 'step' ~ loop.index, 'title': step.label, 'group': step.group,
+                            'glyph': '\uf0b0' if step.drops else '\uf013'}) %}
+    {% set _ = stages.append(item) %}
+  {% endfor %}
+  {% set _ = stages.append({'key': 'result', 'title': module_label,
+      'glyph': '\uf05e' if flow.filtered else '\uf00c',
+      'summary': 'not reached' if flow.filtered else 'passes the rules',
+      'state': 'skipped' if flow.filtered else 'pass'}) %}
+  {% endif %}
+  <svg class="flow-graph" id="flow_graph" role="img" aria-label="Way of the host"></svg>
+  <div class="app-card" style="padding: 1rem 1.25rem;">
+    <div class="flow-detail" data-detail="source">
+      <h5>Source</h5>
+      <dl class="row flow-facts">
+        <dt class="col-sm-3">Imported by</dt>
+        <dd class="col-sm-9">
+          {% if origin.account %}
+          Account <strong>{{ origin.account }}</strong>
+          {% if origin.account_type %}<span class="flow-muted">({{ origin.account_type }})</span>{% endif %}
+          {% if origin.account_missing %}<span class="badge badge-warning">account no longer exists</span>{% endif %}
+          {% elif origin.native %}No import: the object is managed in the Syncer itself (CMDB mode)
+          {% else %}No import account: created in the GUI or through the API{% endif %}
+        </dd>
+        {% if origin.shadow_account %}
+        <dt class="col-sm-3">Shadow source</dt>
+        <dd class="col-sm-9">Account <strong>{{ origin.shadow_account }}</strong> delivers labels to compare</dd>
+        {% endif %}
+        {% if origin.create_time %}
+        <dt class="col-sm-3">Created</dt>
+        <dd class="col-sm-9">{{ origin.create_time|localtime('%Y-%m-%d %H:%M') }}</dd>
+        {% endif %}
+        {% if origin.last_seen %}
+        <dt class="col-sm-3">Last import</dt>
+        <dd class="col-sm-9">seen {{ origin.last_seen|localtime('%Y-%m-%d %H:%M') }}{% if origin.last_sync %},
+          data changed {{ origin.last_sync|localtime('%Y-%m-%d %H:%M') }}{% endif %}</dd>
+        {% endif %}
+        {% if origin.lifecycle and origin.lifecycle != 'active' %}
+        <dt class="col-sm-3">Lifecycle</dt>
+        <dd class="col-sm-9">{{ origin.lifecycle }}</dd>
+        {% endif %}
+      </dl>
+    </div>
+
+    <div class="flow-detail" data-detail="import">
+      <h5>Import name</h5>
+      {% if origin.import_name %}
+      <p class="mb-1">The source delivers <code>{{ origin.import_name }}</code>, the hostname rewrite
+        of the account makes it <code>{{ host.hostname }}</code>.</p>
+      {% if origin.rewrite %}<p class="flow-muted small mb-0">Rewrite: <code>{{ origin.rewrite }}</code></p>{% endif %}
+      {% else %}
+      <p class="flow-muted mb-0">The host carries the name the source delivers. A rename by the
+        hostname rewrite of the account is recorded with every import.</p>
+      {% endif %}
+    </div>
+
+    <div class="flow-detail" data-detail="templates">
+      <h5>Templates</h5>
+      {% if origin.contributions %}
+      <p class="flow-muted small mb-2">In order of priority. A template only fills attributes the
+        host does not have itself and no earlier template set, except attributes merged in the
+        System Config, which collect the values of every template.</p>
+      {% for tpl in origin.contributions %}
+      <div class="flow-rule">
+        <a href="{{ url_for('Objects Templates.edit_view', id=tpl.id) }}">{{ tpl.name }}</a>
+        {% if tpl.name in origin.auto_templates %}
+        <span class="flow-muted small">given by the account to every host it imports</span>
+        {% endif %}
+        <table>
+          {% for key, value, how in tpl.rows %}
+          <tr{% if how in ('own', 'earlier') %} class="flow-muted"{% endif %}>
+            <td class="key">{{ key }}</td><td class="value">{{ value }}</td>
+            <td class="small">{% if how == 'merges' %}merged{% elif how == 'own' %}not used, the host has its own value{% elif how == 'earlier' %}not used, an earlier template sets it{% endif %}</td>
+          </tr>
+          {% else %}
+          <tr><td class="flow-muted">no labels</td></tr>
+          {% endfor %}
+        </table>
+      </div>
+      {% endfor %}
+      {% else %}
+      <p class="flow-muted mb-0">The host carries no template.</p>
+      {% endif %}
+    </div>
+
+    {% if flow and not flow.error %}
+    {% for step in flow.steps %}
+    <div class="flow-detail" data-detail="step{{ loop.index }}">
+      <h5>{{ step.label }}</h5>
+      {% if step.skipped %}
+      <p class="flow-muted mb-0">Not reached: a Filter rule leaves the host out before.</p>
+      {% elif not step.rules %}
+      <p class="flow-muted mb-0">No rule of this group changes anything for this host.</p>
+      {% endif %}
+      {% for rule in step.rules %}
+      <div class="flow-rule">
+        {% if rule.url %}<a href="{{ rule.url }}">{{ rule.name }}</a>{% else %}{{ rule.name }}{% endif %}
+        <table>
+          {% for what, value in rule.changes %}
+          <tr><td class="key">{{ what }}</td><td class="value">{{ value }}</td></tr>
+          {% endfor %}
+        </table>
+      </div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+    <div class="flow-detail" data-detail="result">
+      <h5>{{ module_label }}</h5>
+      {% if flow.filtered %}
+      <p class="mb-0">A Filter rule leaves the host out of the export.</p>
+      {% else %}
+      <p class="mb-0">The host passes the rules of {{ module_label }}.</p>
+      {% endif %}
+      <p class="flow-muted small mb-0 mt-2">The
+        <a href="{{ url_for('.debug', obj_id=host.id, mode=mode) }}">Debug</a> tab shows every rule,
+        also those that do not match.</p>
+    </div>
+    {% for end in flow.ends %}
+    <div class="flow-detail" data-detail="end-{{ end.key }}">
+      <h5>{{ end.title }}</h5>
+      {% if end.rows %}
+      <div class="flow-rule">
+        <table>
+          {% for key, value, rule in end.rows %}
+          <tr><td class="key">{{ key }}</td><td class="value">{{ value }}</td>
+            <td class="small flow-muted">{% if rule %}from {{ rule }}{% endif %}</td></tr>
+          {% endfor %}
+        </table>
+      </div>
+      {% else %}
+      <p class="flow-muted mb-0">Nothing.</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+    {% endif %}
+  </div>
+</div>
+
+<script>
+  (function () {
+    var stages = {{ stages | tojson }};
+    var ends = {{ (flow.ends if flow and not flow.error else []) | tojson }};
+    var svg = document.getElementById('flow_graph');
+    var NS = 'http://www.w3.org/2000/svg';
+    var GAP = 130, R = 22, Y = 48, DROP_Y = 175, END_Y = 200, END_GAP = 215;
+    var END_GLYPHS = {folder: '\uf07b', labels: '\uf02c', attributes: '\uf03a',
+                      settings: '\uf1de', outcomes: '\uf1de'};
+    function el(name, attrs, text) {
+      var node = document.createElementNS(NS, name);
+      Object.keys(attrs || {}).forEach(function (key) { node.setAttribute(key, attrs[key]); });
+      if (text !== undefined) { node.textContent = text; }
+      return node;
+    }
+    function short(text) { return text.length > 20 ? text.slice(0, 19) + '\u2026' : text; }
+
+    var dropAt = stages.findIndex(function (stage) { return stage.state === 'drop'; });
+    var width = stages.length * GAP;
+    var height = ends.length ? END_Y + R + 48 : (dropAt >= 0 ? DROP_Y + 60 : Y + 72);
+    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    svg.style.maxWidth = width + 'px';
+
+    var defs = el('defs');
+    ['plain', 'drop'].forEach(function (kind) {
+      var marker = el('marker', {id: 'flow_arrow_' + kind, viewBox: '0 0 10 10', refX: 9, refY: 5,
+                                 markerWidth: 7, markerHeight: 7, orient: 'auto'});
+      marker.appendChild(el('path', {d: 'M0,0 L10,5 L0,10 Z', 'class': 'arrowhead ' + kind}));
+      defs.appendChild(marker);
+    });
+    svg.appendChild(defs);
+
+    function x(index) { return GAP / 2 + index * GAP; }
+    // Edges along the way, dashed behind a dropping filter
+    for (var i = 0; i + 1 < stages.length; i++) {
+      var behind = dropAt >= 0 && i >= dropAt;
+      svg.appendChild(el('line', {x1: x(i) + R + 2, y1: Y, x2: x(i + 1) - R - 4, y2: Y,
+                                  'class': 'edge' + (behind ? ' skipped' : ''),
+                                  'marker-end': 'url(#flow_arrow_plain)'}));
+    }
+    var positions = stages.map(function (stage, index) { return [x(index), Y]; });
+    if (dropAt >= 0) {
+      // The filter branches off: the host leaves the way here
+      var bx = x(dropAt);
+      svg.appendChild(el('line', {x1: bx, y1: Y + R + 34, x2: bx, y2: DROP_Y - R - 4,
+                                  'class': 'edge drop', 'marker-end': 'url(#flow_arrow_drop)'}));
+      var out = el('g', {'class': 'node drop', 'data-stage': 'result'});
+      out.appendChild(el('circle', {cx: bx, cy: DROP_Y, r: R}));
+      out.appendChild(el('text', {x: bx, y: DROP_Y + 6, 'text-anchor': 'middle', 'class': 'glyph'}, '\uf05e'));
+      out.appendChild(el('text', {x: bx + R + 8, y: DROP_Y + 4, 'class': 'title'}, 'Not exported'));
+      svg.appendChild(out);
+    }
+    // The ends branch off the step they come from, in a row below the way:
+    // the labels after the filter, folder and attributes after the export
+    // rules. Ends of one step sit side by side, none overlaps the next.
+    var lastEnd = -Infinity;
+    ends.forEach(function (end) {
+      // One arrow from every step that adds to the end, placed below the first
+      var sources = end.after.map(function (group) {
+        return stages.findIndex(function (stage) { return stage.group === group; });
+      }).filter(function (index) { return index >= 0; });
+      if (!sources.length) { sources = [stages.length - 1]; }
+      var ex = Math.max(x(sources[0]), lastEnd + END_GAP);
+      lastEnd = ex;
+      var top = Y + R + 38, mid = (top + END_Y - R) / 2;
+      sources.forEach(function (from) {
+        var sx = x(from);
+        svg.appendChild(el('path', {d: 'M' + sx + ',' + top + ' C' + sx + ',' + mid + ' ' + ex + ',' + mid
+                                       + ' ' + ex + ',' + (END_Y - R - 4),
+                                    'class': 'edge', 'marker-end': 'url(#flow_arrow_plain)'}));
+      });
+      var node = el('g', {'class': 'node end', 'data-stage': 'end-' + end.key});
+      node.appendChild(el('title', {}, end.title + ': ' + end.summary));
+      node.appendChild(el('circle', {cx: ex, cy: END_Y, r: R}));
+      node.appendChild(el('text', {x: ex, y: END_Y + 6, 'text-anchor': 'middle', 'class': 'glyph'},
+                          END_GLYPHS[end.key] || '\uf0e8'));
+      node.appendChild(el('text', {x: ex, y: END_Y + R + 20, 'text-anchor': 'middle', 'class': 'title end-title'},
+                          end.title));
+      var summary = end.summary.length > 26 ? '\u2026' + end.summary.slice(-25) : end.summary;
+      node.appendChild(el('text', {x: ex, y: END_Y + R + 38, 'text-anchor': 'middle', 'class': 'summary end-summary'},
+                          summary));
+      svg.appendChild(node);
+    });
+    if (lastEnd + END_GAP / 2 > width) {
+      width = lastEnd + END_GAP / 2;
+      svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+      svg.style.maxWidth = width + 'px';
+    }
+    stages.forEach(function (stage, index) {
+      var cx = positions[index][0];
+      var node = el('g', {'class': 'node ' + stage.state, 'data-stage': stage.key});
+      node.appendChild(el('title', {}, stage.title + ': ' + stage.summary));
+      node.appendChild(el('circle', {cx: cx, cy: Y, r: R}));
+      node.appendChild(el('text', {x: cx, y: Y + 6, 'text-anchor': 'middle', 'class': 'glyph'}, stage.glyph));
+      node.appendChild(el('text', {x: cx, y: Y + R + 16, 'text-anchor': 'middle', 'class': 'title'},
+                          short(stage.title)));
+      node.appendChild(el('text', {x: cx, y: Y + R + 30, 'text-anchor': 'middle', 'class': 'summary'},
+                          short(stage.summary)));
+      svg.appendChild(node);
+    });
+
+    var nodes = svg.querySelectorAll('.node');
+    function open(key) {
+      nodes.forEach(function (node) {
+        node.classList.toggle('selected', node.dataset.stage === key);
+      });
+      document.querySelectorAll('.flow-detail').forEach(function (detail) {
+        detail.classList.toggle('open', detail.dataset.detail === key);
+      });
+    }
+    nodes.forEach(function (node) {
+      node.addEventListener('click', function () { open(node.dataset.stage); });
+    });
+    // Open where something happens: the first rule step with an effect,
+    // else the end of the way
+    var first = stages.find(function (stage) {
+      return stage.key.indexOf('step') === 0 && (stage.state === 'effect' || stage.state === 'drop');
+    }) || stages[stages.length - 1];
+    if (first) { open(first.key); }
+  }());
+</script>
+{% endblock %}

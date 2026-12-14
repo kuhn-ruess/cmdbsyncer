@@ -158,6 +158,9 @@ class Host(HostLabelsMixin, db.Document):
 
     source_account_id = db.StringField()
     source_account_name = db.StringField()
+    # The name the source delivered, when the hostname rewrite of the
+    # importing account made another one of it (see get_import_hosts)
+    import_name = db.StringField()
 
     # Labels a shadow source account delivered for this host. Kept apart
     # from `labels` so a new source can be tested against the rules

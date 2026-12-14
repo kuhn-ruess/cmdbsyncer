@@ -118,7 +118,8 @@ def get_import_hosts(hostname, config, attributes, create=True):
     The hosts one record is imported into, as (hostname, host) pairs.
 
     The single entry point every importer goes through: rewrite once,
-    split a list, then `Host.get_host()` for each name. The importer
+    split a list, then `Host.get_host()` for each name. A host the rewrite
+    renamed keeps the name of the source in `import_name`. The importer
     then does with every host what it always did with the one, so each
     of them gets the labels of the record, the account and the time it
     was last seen.
@@ -126,9 +127,14 @@ def get_import_hosts(hostname, config, attributes, create=True):
     hosts = []
     for name in import_hostnames(hostname, config, attributes):
         try:
-            hosts.append((name, Host.get_host(name, create=create)))
+            host = Host.get_host(name, create=create)
         except InvalidHostnameError as error:
             report_invalid_hostname(name, error)
+            continue
+        if host:
+            # Saved with the host, the Flow of the host shows the rename
+            host.import_name = str(hostname) if str(hostname) != name else None
+        hosts.append((name, host))
     return hosts
 
 
