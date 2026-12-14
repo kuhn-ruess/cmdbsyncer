@@ -42,6 +42,8 @@
 
 {% block tail %}
 {{ super() }}
+{# View Record opens the record in the side panel #}
+{% with attr_panel_records=True %}{% include 'admin/_attribute_panel.html' %}{% endwith %}
 <script>
 (function() {
   // Same search-syntax tooltip as the host list — the Object list

@@ -1,23 +1,35 @@
 {# Side panel with the attributes of a host. A click on an element with
    class attr-open shows the [name, value] pairs in the data-attributes
-   of the closest element that has them, usually its table row. A button with class attr-csv downloads the shown
-   rows of data-rows (a selector) as CSV named data-file: hostname, source
-   account, type (the last three cells of a row) and one column per
-   attribute. #}
+   of the closest element that has them, usually its table row. A third
+   entry of a pair names its group, shown as a heading. With
+   attr_panel_records set, the View Record icons of the list open the
+   record in the panel instead, loaded from the panel endpoint of the
+   view; Ctrl or Cmd click still opens the details page. A button with
+   class attr-csv downloads the shown rows of data-rows (a selector) as
+   CSV named data-file: hostname, source account, type (the last three
+   cells of a row) and one column per attribute. #}
 <div class="card app-card shadow" id="attr_panel"
      style="display: none; position: fixed; top: 0; right: 0; bottom: 0; width: min(40rem, 50vw);
             z-index: 1040; border-radius: 0; flex-direction: column;">
+    <div id="attr_panel_resize" title="Drag to resize"
+         style="position: absolute; left: -3px; top: 0; bottom: 0; width: 7px; cursor: ew-resize; z-index: 1;"></div>
     <div class="card-header d-flex align-items-center">
         <strong id="attr_panel_title" class="mr-auto text-truncate"></strong>
+        <a href="#" id="attr_panel_open" class="ml-2 small" style="display: none;"
+           title="Open the details page"><i class="fa fa-external-link"></i> Open</a>
         <button type="button" class="close ml-2" id="attr_panel_close" title="Close (Esc)">&times;</button>
     </div>
-    <div class="px-3 pt-2">
+    <dl class="row px-3 pt-2 mb-0 small" id="attr_panel_facts" style="display: none;"></dl>
+    <iframe id="attr_panel_frame" title="Record" style="display: none; flex: 1; width: 100%; border: 0;"></iframe>
+    <div class="px-3 pt-2" id="attr_panel_filter_wrap">
         <input type="search" class="form-control form-control-sm" id="attr_field_filter"
                placeholder="Filter attributes and values"/>
     </div>
-    <div class="card-body pt-2" style="overflow-y: auto; flex: 1;">
-        <table class="table table-sm table-striped mb-0">
-            <thead><tr><th style="top: 0;">Attribute</th><th style="top: 0;">Value</th></tr></thead>
+    <div class="card-body pt-2" id="attr_panel_table" style="overflow-y: auto; flex: 1;">
+        {# Fixed shares: a wider panel gives the keys more room too #}
+        <table class="table table-sm table-striped mb-0"
+               style="table-layout: fixed; overflow-wrap: anywhere;">
+            <thead><tr><th style="top: 0; width: 40%;">Attribute</th><th style="top: 0;">Value</th></tr></thead>
             <tbody id="attr_panel_body"></tbody>
         </table>
     </div>
@@ -28,19 +40,29 @@
         var body = document.getElementById('attr_panel_body');
         var fieldFilter = document.getElementById('attr_field_filter');
         var activeRow = null;
+        var navbar = document.querySelector('.navbar');
+
+        // The panel starts below the navbar, and at the top once it scrolled away
+        function placePanel() {
+            panel.style.top = (navbar ? Math.max(0, navbar.getBoundingClientRect().bottom) : 0) + 'px';
+        }
+        window.addEventListener('scroll', placePanel, {passive: true});
+        window.addEventListener('resize', placePanel);
 
         // The filter stays set from one host to the next
         function applyFieldFilter() {
             var term = fieldFilter.value.trim().toLowerCase();
             body.querySelectorAll('tr').forEach(function (row) {
-                row.hidden = term !== '' && row.dataset.search.indexOf(term) === -1;
+                if (row.dataset.group) { return; }
+                row.hidden = term !== '' && (row.dataset.search || '').indexOf(term) === -1;
             });
         }
         fieldFilter.addEventListener('input', applyFieldFilter);
 
         function closePanel() {
             panel.style.display = 'none';
-            document.body.style.paddingRight = '';
+            var openFrame = document.getElementById('attr_panel_frame');
+            openFrame.removeAttribute('src');
             if (activeRow) { activeRow.classList.remove('table-active'); }
             activeRow = null;
         }
@@ -49,29 +71,144 @@
             if (event.key === 'Escape') { closePanel(); }
         });
 
+        // The left edge drags the panel wider; the width stays for the next visit
+        var savedWidth = parseInt(window.localStorage.getItem('attr_panel_width') || '', 10);
+        if (savedWidth) { panel.style.width = savedWidth + 'px'; }
+        document.getElementById('attr_panel_resize').addEventListener('mousedown', function (event) {
+            event.preventDefault();
+            document.body.style.userSelect = 'none';
+            // An open page in the panel would swallow the mouse moves
+            var pageFrame = document.getElementById('attr_panel_frame');
+            pageFrame.style.pointerEvents = 'none';
+            function move(moveEvent) {
+                var width = Math.max(320, Math.min(window.innerWidth - 200,
+                                                   window.innerWidth - moveEvent.clientX));
+                panel.style.width = width + 'px';
+            }
+            function stop() {
+                document.removeEventListener('mousemove', move);
+                document.removeEventListener('mouseup', stop);
+                document.body.style.userSelect = '';
+                pageFrame.style.pointerEvents = '';
+                window.localStorage.setItem('attr_panel_width', panel.offsetWidth);
+            }
+            document.addEventListener('mousemove', move);
+            document.addEventListener('mouseup', stop);
+        });
+
+        var frame = document.getElementById('attr_panel_frame');
+        function useFrame(on) {
+            frame.style.display = on ? '' : 'none';
+            document.getElementById('attr_panel_filter_wrap').style.display = on ? 'none' : '';
+            document.getElementById('attr_panel_table').style.display = on ? 'none' : '';
+            if (!on) { frame.removeAttribute('src'); }
+        }
+
+        // A whole page in the panel, see ?embed=1 in master.html
+        function showFrame(title, url, row, openUrl) {
+            if (activeRow) { activeRow.classList.remove('table-active'); }
+            activeRow = row;
+            if (row) { row.classList.add('table-active'); }
+            document.getElementById('attr_panel_title').textContent = title;
+            var open = document.getElementById('attr_panel_open');
+            open.style.display = '';
+            open.href = openUrl;
+            document.getElementById('attr_panel_facts').style.display = 'none';
+            useFrame(true);
+            frame.src = url;
+            placePanel();
+            panel.style.display = 'flex';
+        }
+
+        function showPanel(title, pairs, row, url, facts) {
+            useFrame(false);
+            if (activeRow) { activeRow.classList.remove('table-active'); }
+            activeRow = row;
+            if (row) { row.classList.add('table-active'); }
+            document.getElementById('attr_panel_title').textContent = title;
+            var open = document.getElementById('attr_panel_open');
+            open.style.display = url ? '' : 'none';
+            open.href = url || '#';
+            var factList = document.getElementById('attr_panel_facts');
+            factList.textContent = '';
+            (facts || []).forEach(function (fact) {
+                var term = document.createElement('dt');
+                term.className = 'col-4 font-weight-normal text-muted';
+                term.textContent = fact[0];
+                var value = document.createElement('dd');
+                value.className = 'col-8 mb-1';
+                value.textContent = fact[1];
+                factList.appendChild(term);
+                factList.appendChild(value);
+            });
+            factList.style.display = facts && facts.length ? '' : 'none';
+            body.textContent = '';
+            var group = null;
+            pairs.forEach(function (pair) {
+                if (pair[2] && pair[2] !== group) {
+                    group = pair[2];
+                    var heading = body.insertRow();
+                    heading.dataset.group = '1';
+                    var cell = heading.insertCell();
+                    cell.colSpan = 2;
+                    cell.className = 'font-weight-bold pt-2';
+                    cell.textContent = group;
+                }
+                var line = body.insertRow();
+                var code = document.createElement('code');
+                code.textContent = pair[0];
+                line.insertCell().appendChild(code);
+                line.insertCell().textContent = pair[1];
+                line.dataset.search = (pair[0] + ' ' + pair[1]).toLowerCase();
+            });
+            if (!pairs.length) {
+                body.insertRow().insertCell().textContent = 'No labels and no inventory.';
+            }
+            applyFieldFilter();
+            // The panel lies over the page, nothing on it moves
+            placePanel();
+            panel.style.display = 'flex';
+        }
+
         document.querySelectorAll('.attr-open').forEach(function (link) {
             link.addEventListener('click', function (event) {
                 event.preventDefault();
                 var row = link.closest('[data-attributes]');
-                if (activeRow) { activeRow.classList.remove('table-active'); }
-                activeRow = row;
-                row.classList.add('table-active');
-                document.getElementById('attr_panel_title').textContent = link.textContent;
-                body.textContent = '';
-                JSON.parse(row.dataset.attributes).forEach(function (pair) {
-                    var line = body.insertRow();
-                    var code = document.createElement('code');
-                    code.textContent = pair[0];
-                    line.insertCell().appendChild(code);
-                    line.insertCell().textContent = pair[1];
-                    line.dataset.search = (pair[0] + ' ' + pair[1]).toLowerCase();
-                });
-                applyFieldFilter();
-                // The list moves aside, so all of it stays in view
-                panel.style.display = 'flex';
-                document.body.style.paddingRight = panel.offsetWidth + 'px';
+                showPanel(link.textContent, JSON.parse(row.dataset.attributes), row);
             });
         });
+
+        {% if attr_panel_records %}
+        document.querySelectorAll('.model-list a[href*="/details/?"]').forEach(function (link) {
+            link.addEventListener('click', function (event) {
+                if (event.ctrlKey || event.metaKey || event.shiftKey) { return; }
+                event.preventDefault();
+                var id = new URL(link.href, window.location.href).searchParams.get('id');
+                fetch('{{ get_url(".panel") }}?id=' + encodeURIComponent(id),
+                      {credentials: 'same-origin'})
+                    .then(function (response) {
+                        if (!response.ok) { throw new Error(response.status); }
+                        return response.json();
+                    })
+                    .then(function (record) {
+                        showPanel(record.title, record.attributes, link.closest('tr'),
+                                  record.url, record.facts);
+                    })
+                    .catch(function () { window.location.href = link.href; });
+            });
+        });
+        document.querySelectorAll('.model-list a[href*="/debug?"]').forEach(function (link) {
+            link.addEventListener('click', function (event) {
+                if (event.ctrlKey || event.metaKey || event.shiftKey) { return; }
+                event.preventDefault();
+                var row = link.closest('tr');
+                var name = row ? row.querySelector('td.col-hostname') : null;
+                showFrame('Debug' + (name ? ': ' + name.textContent.trim() : ''),
+                          link.href + (link.href.indexOf('?') === -1 ? '?' : '&') + 'embed=1',
+                          row, link.href);
+            });
+        });
+        {% endif %}
 
         // Excel opens it directly: UTF-8 BOM, "sep=;" and CRLF
         function csvValue(value) {
