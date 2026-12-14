@@ -140,7 +140,7 @@
             <div class="dq-section-head">
                 <h2>Per-source breakdown</h2>
                 <span class="dq-tools">
-                    <a href="?export=sources">⬇ CSV</a>
+                    <a href="?export=sources"><i class="fa fa-download"></i> CSV</a>
                 </span>
             </div>
             <div class="app-card dq-card">
@@ -228,7 +228,7 @@
     {# ---- Per-object-type breakdown ---- #}
     <div class="dq-section-head">
         <h2>Per-object-type breakdown</h2>
-        <span class="dq-tools"><a href="?export=types">⬇ CSV</a></span>
+        <span class="dq-tools"><a href="?export=types"><i class="fa fa-download"></i> CSV</a></span>
     </div>
     <div class="app-card dq-card"><div class="table-responsive">
         <table class="table table-sm">
@@ -275,7 +275,7 @@
             Most-missed CMDB fields
             <small class="text-muted">(top {{ missing_top|length }})</small>
         </h2>
-        <span class="dq-tools"><a href="?export=missing_fields">⬇ CSV</a></span>
+        <span class="dq-tools"><a href="?export=missing_fields"><i class="fa fa-download"></i> CSV</a></span>
     </div>
     {% if missing_top %}
     <div class="app-card dq-card"><div class="table-responsive">
@@ -309,7 +309,7 @@
             Configured accounts with no live hosts
             <small class="text-muted">({{ silent_sources|length }})</small>
         </h2>
-        <span class="dq-tools"><a href="?export=silent_sources">⬇ CSV</a></span>
+        <span class="dq-tools"><a href="?export=silent_sources"><i class="fa fa-download"></i> CSV</a></span>
     </div>
     {% if silent_sources %}
     <div class="app-card dq-card"><div class="table-responsive">
@@ -346,7 +346,7 @@
             Possible duplicate hostnames
             <small class="text-muted">(top {{ duplicates|length }})</small>
         </h2>
-        <span class="dq-tools"><a href="?export=duplicates">⬇ CSV</a></span>
+        <span class="dq-tools"><a href="?export=duplicates"><i class="fa fa-download"></i> CSV</a></span>
     </div>
     <p class="text-muted" style="font-size: 0.85em; margin-bottom: 0.5rem;">
         Only names carried by two or more live hosts. An archived twin is
@@ -416,7 +416,7 @@
             Hosts with empty CMDB fields
             <small class="text-muted">(first {{ empty_fields|length }})</small>
         </h2>
-        <span class="dq-tools"><a href="?export=empty_fields">⬇ CSV</a></span>
+        <span class="dq-tools"><a href="?export=empty_fields"><i class="fa fa-download"></i> CSV</a></span>
     </div>
     {% if empty_fields %}
     <div class="app-card dq-card"><div class="table-responsive">

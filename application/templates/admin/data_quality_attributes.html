@@ -79,7 +79,7 @@
     <div class="dqa-head">
         <h2>{{ attributes | length }} attribute(s) whose name {{ modes[mode] }} "{{ name }}"</h2>
         {% if attributes %}
-        <a href="{{ url_for('.attributes', field=field, mode=mode, name=name, export=1) }}">⬇ CSV</a>
+        <a href="{{ url_for('.attributes', field=field, mode=mode, name=name, export=1) }}"><i class="fa fa-download"></i> CSV</a>
         {% endif %}
     </div>
     {% for attr in attributes %}
