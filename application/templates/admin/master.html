@@ -455,7 +455,13 @@
 {% endblock %}
 
 {% block page_body %}
+    {# ?embed=1: the page shown in the side panel of a list, without the
+       navbar and the host tabs #}
+    {% set embed = request.args.get('embed') == '1' %}
     <div class="container{% if config.get('FLASK_ADMIN_FLUID_LAYOUT', False) %}-fluid{% endif %}">
+        {% if embed %}
+        <style>.host-tabs-wrap { display: none !important; }</style>
+        {% else %}
         <nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-2" role="navigation">
             {# Brand sits OUTSIDE the collapse div so it stays visible
                on mobile and lines up with base.html's logout/login
@@ -555,6 +561,7 @@
             {% endblock %}
             </div>
         </nav>
+        {% endif %}
 
         {% block messages %}
             {{ layout.messages() }}
@@ -586,6 +593,25 @@
 
 {% block tail %}
     {{ super() }}
+    {% if request.args.get('embed') == '1' %}
+    <script>
+        // In the side panel: links open in the main window, forms stay in
+        // the panel and keep it embedded
+        document.querySelectorAll('a[href]').forEach(function (link) {
+            var href = link.getAttribute('href');
+            if (href && href.charAt(0) !== '#' && href.indexOf('javascript:') !== 0) {
+                link.target = '_top';
+            }
+        });
+        document.querySelectorAll('form').forEach(function (form) {
+            if ((form.getAttribute('method') || 'get').toLowerCase() === 'get') {
+                var flag = document.createElement('input');
+                flag.type = 'hidden'; flag.name = 'embed'; flag.value = '1';
+                form.appendChild(flag);
+            }
+        });
+    </script>
+    {% endif %}
     {% if jinja_help is defined %}{% include 'admin/model/_jinja_help.html' %}{% endif %}
     <script type="text/javascript">
 

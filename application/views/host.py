@@ -13,7 +13,8 @@ import io
 import json
 from functools import partial
 from flask_login import current_user
-from flask import abort, flash, request, redirect, url_for, render_template, Response
+from flask import (abort, flash, jsonify, request, redirect, url_for, render_template,
+                   Response)
 from flask_admin.model.template import EndpointLinkRowAction, LinkRowAction
 from flask_admin.form import rules
 from flask_admin.actions import action
@@ -44,6 +45,7 @@ from application.plugins.jira_cloud import get_jira_cloud_debug_data as jira_clo
 from application import app, logger
 from application.views.host_inventory_grid import _render_inventory_grid
 from application.models.account import Account
+from application.helpers.timezone import format_local
 from application.docu_links import docu_links
 from application.helpers.get_account import mask_account_secrets
 from application.helpers.shadow_data import shadow_view, shadow_diff
@@ -1035,14 +1037,50 @@ def archive_hosts(hosts, reason):
     return archived
 
 
+def _panel_text(value):
+    """A label or inventory value as the side panel shows it"""
+    return value if isinstance(value, str) else json.dumps(value, default=str)
+
+
 class _SoftDeleteHostMixin:
     """
     Replace per-row / bulk Delete with `Host.soft_delete`. Hard delete
     stays reachable from the Archive view's admin-only action. Used by
     every Flask-Admin view that lists Host documents (Hosts, Objects,
-    Templates) so their delete buttons all behave consistently.
+    Templates) so their delete buttons all behave consistently. Also
+    serves the side panel their View Record icon opens.
     """
-    # pylint: disable=too-few-public-methods
+
+    @expose('/panel')
+    def panel(self):
+        """
+        The record for the side panel of the list: some facts, the labels
+        and the inventory. Read through ``get_one`` like the details
+        page, so the panel shows exactly what that page would.
+        """
+        obj_id = request.args.get('id', '').strip()
+        model = self.get_one(obj_id) if ObjectId.is_valid(obj_id) else None
+        if not model:
+            abort(404)
+        templates = [tpl.hostname for tpl in model.cmdb_templates or []
+                     if isinstance(tpl, Host)]
+        facts = [
+            ('Type', model.object_type),
+            ('Source account', model.source_account_name),
+            ('Lifecycle', model.lifecycle_state),
+            ('Templates', ', '.join(templates)),
+            ('Last import', format_local(model.last_import_seen, '%Y-%m-%d %H:%M')
+             if model.last_import_seen else ''),
+        ]
+        return jsonify({
+            'title': model.hostname,
+            'url': self.get_url('.details_view', id=str(model.id)),
+            'facts': [fact for fact in facts if fact[1]],
+            'attributes': [[key, _panel_text(value), 'Labels']
+                           for key, value in sorted((model.labels or {}).items())]
+                          + [[key, _panel_text(value), 'Inventory']
+                             for key, value in sorted((model.inventory or {}).items())],
+        })
 
     def _archive_model(self, model):
         """Soft-delete one host, the cleanup hooks of the view first."""
@@ -2501,7 +2539,6 @@ Impact Chain.
         this endpoint again with a neighbour id to expand the graph.
         """
         # pylint: disable=import-outside-toplevel
-        from flask import jsonify
         from application.models.host import RELATION_TYPES, RELATION_INVERSE_LABEL
         from application.models.host_cleanup import relation_target
         if not app.config.get('CMDB_MODE'):

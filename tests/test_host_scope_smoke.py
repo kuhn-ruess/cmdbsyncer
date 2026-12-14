@@ -125,6 +125,8 @@ for url, name in (
         (f'/admin/host/timeline?obj_id={host_id}', 'foreign-host-name'),
         (f'/admin/host/inventory_tree?obj_id={host_id}', 'foreign-host-name'),
         (f'/admin/host/flow?obj_id={host_id}', 'foreign-host-name'),
+        (f'/admin/host/panel?id={host_id}', 'foreign-host-name'),
+        (f'/admin/Objects/panel?id={object_id}', 'foreign-object-name'),
         (f'/admin/host/relations_graph?obj_id={host_id}', 'foreign-host-name'),
         (f'/admin/host/relations_graph_data?obj_id={host_id}', 'foreign-host-name'),
         (f'/admin/host/debug?obj_id={host_id}', 'foreign-host-name'),
@@ -149,6 +151,10 @@ for url, name in (
     elif name in body:
         fail(f'{url} shows {name}')
 
+# --- the side panel of the list shows an own host with its labels
+panel = client.get(f'/admin/host/panel?id={own.id}').get_json() or {}
+eq((panel.get('title'), [row[0] for row in panel.get('attributes', [])][:1]),
+   ('own-host-name', sorted(own.labels)[:1]), 'the panel of an own host')
 # --- the graph of an own host doesn't name foreign neighbours
 graph = client.get(f'/admin/host/relations_graph_data?obj_id={own.id}').get_data(as_text=True)
 eq('own-host-name' in graph, True, 'the graph shows the own host')

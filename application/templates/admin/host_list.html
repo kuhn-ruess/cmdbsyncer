@@ -559,6 +559,8 @@
 
 {% block tail %}
 {{ super() }}
+{# View Record opens the record in the side panel #}
+{% with attr_panel_records=True %}{% include 'admin/_attribute_panel.html' %}{% endwith %}
 <script>
 (function() {
   // Attach a syntax cheat-sheet to the search box. We use the native
