@@ -140,9 +140,10 @@ class TestFilterHostsNotInSyncer(unittest.TestCase):
             ['srv01', 'srv02', 'srv03'], lowercase=True)
         # SRV01 is stored lowercased, srv02 exists under another domain
         self.assertEqual(result, [
-            {'name': 'srv02.example.com', 'syncer_names': ['srv02'],
+            {'name': 'srv02.example.com', 'archived': None, 'syncer_names': ['srv02'],
              'labels': {}},
-            {'name': 'srv04', 'syncer_names': [], 'labels': {'os': 'linux'}},
+            {'name': 'srv04', 'archived': None, 'syncer_names': [],
+             'labels': {'os': 'linux'}},
         ])
 
     def test_only_hosts_with_the_label_of_the_account(self):

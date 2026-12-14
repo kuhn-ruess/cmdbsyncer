@@ -381,7 +381,7 @@ def filter_non_fqdn_hostnames(names):
 
 
 def filter_hosts_not_in_syncer(cmk_hosts, syncer_names, lowercase=False,
-                               account_label=None):
+                               account_label=None, archived_names=()):
     """
     Pure: the Checkmk hosts the Syncer has no host for, each as
     ``{'name': <Checkmk name>, 'syncer_names': [...], 'labels': {...}}``,
@@ -393,18 +393,23 @@ def filter_hosts_not_in_syncer(cmk_hosts, syncer_names, lowercase=False,
     LOWERCASE_HOSTNAMES, the Syncer then stores every name lowercased.
     With ``account_label`` only hosts whose ``cmdb_syncer`` label has that
     value count: the Syncer exported them from this account, yet has no
-    host for them any more.
+    host for them any more. A host in ``archived_names`` is in the Archive
+    of the Syncer: listed with ``archived`` set to that name, to restore it
+    instead of taking it over.
     """
     known = set(syncer_names)
+    archived = set(archived_names)
     short_index = _short_name_index(known)
     hosts = []
     for name, data in cmk_hosts.items():
-        if (name.lower() if lowercase else name) in known:
+        stored = name.lower() if lowercase else name
+        if stored in known:
             continue
         if account_label and \
                 (data.get('labels') or {}).get('cmdb_syncer') != account_label:
             continue
         hosts.append({'name': name,
+                      'archived': stored if stored in archived else None,
                       'syncer_names': short_index.get(_short_name(name), []),
                       'labels': data.get('labels') or {}})
     hosts.sort(key=lambda host: host['name'].lower())
@@ -416,7 +421,8 @@ def find_hosts_not_in_syncer(account_name, only_syncer_label=False):
     Fetch every monitored host of ``account_name`` and return those the
     Syncer has no host for (see :func:`filter_hosts_not_in_syncer`), with
     their Checkmk labels and ``label_keys``, the sorted keys of those labels.
-    Archived hosts count as known, they can be restored instead. With
+    Hosts in the Archive are listed too, marked, to be restored instead.
+    Templates never count, objects do: an export can send them. With
     ``only_syncer_label`` only the hosts the Syncer exported from this
     account, by their ``cmdb_syncer`` label.
     """
@@ -424,7 +430,9 @@ def find_hosts_not_in_syncer(account_name, only_syncer_label=False):
     from application import app
     from application.models.account import Account
     from application.models.host import Host
-    syncer_names = list(Host.objects.scalar('hostname'))
+    not_template = Host.objects(object_type__ne='template')
+    syncer_names = list(not_template.filter(deleted_at__exists=False).scalar('hostname'))
+    archived_names = list(not_template.filter(deleted_at__exists=True).scalar('hostname'))
     lowercase = app.config['LOWERCASE_HOSTNAMES']
     account_label = None
     if only_syncer_label:
@@ -432,7 +440,7 @@ def find_hosts_not_in_syncer(account_name, only_syncer_label=False):
     result = _scan_account(
         account_name,
         lambda hosts: filter_hosts_not_in_syncer(hosts, syncer_names, lowercase,
-                                                 account_label),
+                                                 account_label, archived_names),
         labels=True)
     result['label_keys'] = sorted({key for host in result['hosts']
                                    for key in host['labels']})
