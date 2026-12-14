@@ -76,6 +76,7 @@ from application.views.host_filters import (
     FilterStale,
     FilterShadowData,
     FilterCmdbTemplate,
+    negated,
     FilterHasCmdbTemplate,
     FilterAccountNot,
     FilterProject,
@@ -1924,6 +1925,12 @@ class TemplateModelView(ObjectModelView):  # pylint: disable=too-many-ancestors
                   'background, the result is in the Log.', 'info')
 
 
+def _project_options():
+    """The choices of the Project filters"""
+    return [('-', 'No project')] + [
+        (project.name, project.name) for project in Project.objects.order_by('name')]
+
+
 class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-methods,too-many-ancestors,too-many-instance-attributes
                     _LifecycleBulkActionsMixin,
                     SavedSearchRoutesMixin,
@@ -2063,8 +2070,7 @@ class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-met
        FilterProject(
            Host,
            'Project',
-           options=lambda: [('-', 'No project')] + [
-               (project.name, project.name) for project in Project.objects.order_by('name')],
+           options=_project_options,
        ),
        FilterNoAutodelete(
            Host,
@@ -2075,6 +2081,19 @@ class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-met
            Host,
            'Label missing',
        ),
+       # The opposites of the filters above, each an operation of the
+       # entry of the same name. Appended, see FilterSitePool
+       negated(FilterHostnameRegex, 'not regex')(Host, 'Hostname'),
+       negated(FilterCmdbTemplate, 'not contains')(Host, 'CMDB Template'),
+       negated(FilterLabelKeyAndValue, 'does not match')(Host, 'Label Key:Value'),
+       negated(FilterInventoryKeyAndValue, 'does not match')(Host, 'Inventory Key:Value'),
+       negated(FilterCheckmkAttributeKeyAndValue, 'does not match')(
+           Host, 'Checkmk Attribute Key:Value'),
+       negated(FilterLifecycleState, 'is not')(
+           Host, 'Lifecycle State', options=LIFECYCLE_STATES),
+       negated(FilterProject, 'is not')(Host, 'Project', options=_project_options),
+       negated(FilterPoolFolder, 'not contains')(Host, 'CMK Folder Pool'),
+       negated(FilterSitePool, 'is not')(Host, 'CMK Site Pool'),
     )
 
     column_formatters = {

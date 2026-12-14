@@ -542,7 +542,8 @@ def _cmdb_template_filter_url(view, tmpl):
     """
     filters = getattr(view, '_filters', None) or []
     for idx, flt in enumerate(filters):
-        if isinstance(flt, FilterCmdbTemplate):
+        # Not isinstance: the negated filter is a subclass
+        if type(flt) is FilterCmdbTemplate:  # pylint: disable=unidiomatic-typecheck
             try:
                 return url_for(
                     f'{view.endpoint}.index_view',

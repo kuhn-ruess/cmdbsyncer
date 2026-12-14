@@ -38,7 +38,9 @@ for name, data in hosts.items():
 client.post('/login', data={'login_email': 'smoke@example.com',
                             'password': 'smoke-password', 'otp': '',
                             'login_submit': 'Login', 'csrf_token': csrf('/login')})
-index = {flt.name: i for i, flt in enumerate(HostModelView.column_filters)}
+index = {}
+for i, flt in enumerate(HostModelView.column_filters):
+    index.setdefault(flt.name, i)
 
 def listed(query):
     page = check(f'/admin/host/?{query}', 200).get_data(as_text=True)
@@ -55,6 +57,20 @@ client.post('/admin/host/action/', data={
     'rowid': [str(Host.objects.get(hostname=name).id) for name in ('own', 'empty')]})
 eq(listed(f"flt0_{index['No Autodelete']}=yes"), ['empty', 'own'],
    'No Autodelete set by the action and filtered')
+# The negated operations: the hosts the plain one leaves out
+def op(name, operation):
+    return [i for i, flt in enumerate(HostModelView.column_filters)
+            if flt.name == name and flt.operation() == operation][0]
+
+Host.objects(hostname='none').update(set__lifecycle_state='planned')
+tpl_not = op('CMDB Template', 'not contains')
+# (Key:Value uses $convert, which mongomock lacks: not testable here)
+name_not = op('Hostname', 'not regex')
+eq(listed(f"flt0_{tpl_not}=tpl-"), ['empty', 'none', 'own'], 'no template named tpl-')
+eq(listed(f"flt0_{op('Lifecycle State', 'is not')}=active"), ['none'],
+   'not active: hosts without a state count as active')
+eq(listed(f"flt0_{tpl_not}=tpl-site&flt1_{name_not}=^(own|none)$"),
+   ['archived-template', 'empty'], 'two negations at once')
 print('HOST_LIST_FILTERS_OK')
 '''
 
