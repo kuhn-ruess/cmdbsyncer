@@ -77,11 +77,34 @@ eq((names('srv05'), names('srv06')), (['tpl_a', 'tpl_b'], []), 'templates for ti
 
 # Hosts without templates: the hosts of hidden accounts are left out
 make('srv20').update(set__source_account_name='acc_a')
-make('srv21').update(set__source_account_name='acc_b')
+make('srv21').update(set__source_account_name='acc_b', set__labels={'os': 'linux'})
 page = check(url + '?untemplated=1&hide_account=acc_a&hide_account=',
              200).get_data(as_text=True)
 eq(('value="srv20"' in page, 'value="srv21"' in page, 'value="srv06"' in page),
    (False, True, False), 'hosts of hidden accounts left out')
+eq('[&#34;os&#34;, &#34;linux&#34;]' in page.split('data-name="srv21"')[1].split('</tr>')[0],
+   True, 'the row of a host without templates carries its labels')
+
+# Filtered Hosts: the hosts the Filter rules of a module leave out
+from application.modules.rule.models import FullCondition, FilterAction
+from application.plugins.checkmk.models import CheckmkFilterRule
+CheckmkFilterRule(name='skip srv21', condition_typ='all', enabled=True, sort_field=0,
+    conditions=[FullCondition(match_type='host', hostname_match='equal',
+                              hostname_match_negate=False, hostname='srv21')],
+    outcomes=[FilterAction(action='ignore_hosts')]).save()
+page = check('/admin/data_quality/filtered?module=Checkmk', 200).get_data(as_text=True)
+eq(('>srv21</a>' in page, '>srv20</a>' in page), (True, False),
+   'only the host the Checkmk filter drops is listed')
+row = page.split('data-name="srv21"')[1].split('</tr>')[0]
+eq('[&#34;SOURCE_ACCOUNT&#34;, &#34;acc_b&#34;]' in row, True,
+   'the row carries the attributes the filter saw')
+filtered = '/admin/data_quality/filtered'
+check(filtered, 302, method='post', data={
+    'csrf_token': csrf(filtered + '?module=Checkmk'), 'module': 'Checkmk',
+    'hostname': ['srv21']})
+eq((bool(Host.objects.get(hostname='srv21').deleted_at),
+    bool(Host.objects.get(hostname='srv20').deleted_at)),
+   (True, False), 'the ticked filtered host goes to the Archive')
 
 # Pasted CSV: only the hostname column counts, names lowercased like the import
 app.config['LOWERCASE_HOSTNAMES'] = True

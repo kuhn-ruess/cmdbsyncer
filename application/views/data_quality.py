@@ -442,6 +442,75 @@ def _change_template_plan(mode, names, plan, apply):
     }
 
 
+def _attribute_pairs(attributes):
+    """The attributes as sorted (name, text) pairs for the attribute panel."""
+    return sorted((name, value if isinstance(value, str)
+                   else json.dumps(value, default=str))
+                  for name, value in attributes.items())
+
+
+def _filter_modules():
+    """
+    The modules with Filter rules, label -> loader of their rules (a dict
+    with 'filter' and 'rewrite'). Ansible has a rule set per project.
+    """
+    # pylint: disable=import-outside-toplevel
+    from application.modules.rule.filter import Filter
+    from application.modules.rule.rewrite import Rewrite
+    from application.plugins.checkmk import _load_rules as checkmk_rules
+    from application.plugins.ansible import load_rules as ansible_rules
+    from application.plugins.ansible.models import AnsibleProject
+    from application.plugins.jira_cloud.models import (
+        JiraCloudFilterRule, JiraCloudRewriteAttributeRule)
+
+    def jira_rules():
+        host_filter, rewrite = Filter(), Rewrite()
+        host_filter.cache_name, rewrite.cache_name = 'jira_cloud_filter', 'jira_cloud_rewrite'
+        host_filter.rules = JiraCloudFilterRule.objects(enabled=True).order_by('sort_field')
+        rewrite.rules = \
+            JiraCloudRewriteAttributeRule.objects(enabled=True).order_by('sort_field')
+        return {'filter': host_filter, 'rewrite': rewrite}
+
+    modules = {'Checkmk': checkmk_rules, 'Jira Cloud': jira_rules}
+    for project in AnsibleProject.objects.order_by('name'):
+        modules[f'Ansible: {project.name}'] = \
+            lambda project=project: ansible_rules(project)
+    return modules
+
+
+_FILTERED_LIMIT = 1000
+
+
+def _filtered_hosts(module):
+    """
+    The live hosts and objects the user may see that the Filter rules of
+    ``module`` leave out of its export, sorted by name, at most
+    _FILTERED_LIMIT, each as (host, attributes): the attributes the
+    filter saw, after the rewrites of the module, as sorted (name, text)
+    pairs. Returns
+    (hosts, total, checked). Nothing is written to the hosts, and account
+    secrets in rule outcomes show as a placeholder.
+    """
+    # pylint: disable=import-outside-toplevel
+    from application.helpers.get_account import mask_account_secrets
+    from application.modules.plugin import Plugin
+    from application.views.host import _scope_hosts_to_user
+    rules = _filter_modules()[module]()
+    plugin = Plugin()
+    plugin.rewrite = rules['rewrite']
+    query = _scope_hosts_to_user(Host.objects(
+        object_type__ne='template', deleted_at__exists=False)).exclude('cache')
+    hosts = []
+    with mask_account_secrets():
+        for host in query.order_by('hostname'):
+            attributes = plugin.get_attributes(host, False)['all']
+            outcomes = rules['filter'].get_outcomes(
+                host, attributes, persist_cache=False, use_cache=False)
+            if outcomes.get('ignore_host'):
+                hosts.append((host, _attribute_pairs(attributes)))
+    return hosts[:_FILTERED_LIMIT], len(hosts), query.count()
+
+
 _UNTEMPLATED_LIMIT = 1000
 
 
@@ -449,7 +518,8 @@ def _untemplated_hosts(hidden_accounts=()):
     """
     The live hosts and objects without any template the user may see,
     sorted by name, at most _UNTEMPLATED_LIMIT, leaving out the hosts of
-    ``hidden_accounts`` ('' = hosts without an account).
+    ``hidden_accounts`` ('' = hosts without an account). Each comes as
+    (host, attributes), its labels and inventory as (name, text) pairs.
     Returns (hosts, total, accounts), accounts being the (name, count) of
     every source account among them before the hiding.
     """
@@ -458,7 +528,7 @@ def _untemplated_hosts(hidden_accounts=()):
     query = _scope_hosts_to_user(Host.objects(
         Q(cmdb_templates__size=0) | Q(cmdb_templates__exists=False),
         object_type__ne='template', deleted_at__exists=False,
-    )).only('hostname', 'source_account_name', 'object_type')
+    )).only('hostname', 'source_account_name', 'object_type', 'labels', 'inventory')
     accounts = Counter()
     for row in query.aggregate([{'$group': {'_id': '$source_account_name',
                                             'count': {'$sum': 1}}}]):
@@ -469,7 +539,9 @@ def _untemplated_hosts(hidden_accounts=()):
             # $nin with null also drops the hosts where the field is missing
             hidden.append(None)
         query = query.filter(source_account_name__nin=hidden)
-    hosts = list(query.order_by('hostname').limit(_UNTEMPLATED_LIMIT))
+    # Labels and inventory, the inventory wins as in the exports
+    hosts = [(host, _attribute_pairs({**(host.labels or {}), **(host.inventory or {})}))
+             for host in query.order_by('hostname').limit(_UNTEMPLATED_LIMIT)]
     return hosts, query.count(), sorted(accounts.items())
 
 
@@ -589,6 +661,54 @@ class DataQualityView(BaseView):
             cmdb_mode=app.config.get('CMDB_MODE'),
             docu_link=docu_links['attribute_values'],
         )
+
+    @expose('/filtered', methods=['GET', 'POST'])
+    def filtered(self):
+        """
+        The hosts the Filter rules of a module leave out of its export.
+        The POST moves the ticked ones to the Archive.
+        """
+        if request.method == 'POST':
+            return self._archive_filtered()
+        modules = list(_filter_modules())
+        module = request.args.get('module', '')
+        result = None
+        if module:
+            if module not in modules:
+                abort(404)
+            hosts, total, checked = _filtered_hosts(module)
+            result = {'hosts': hosts, 'total': total, 'checked': checked}
+        return self.render('admin/data_quality_filtered.html', modules=modules,
+                           module=module, result=result, limit=_FILTERED_LIMIT,
+                           docu_link=docu_links['filtered_hosts'])
+
+    @staticmethod
+    def _archive_filtered():
+        """
+        Move the ticked hosts to the Archive: hosts need the Hosts right,
+        objects the Objects right, like on their lists.
+        """
+        # pylint: disable-next=import-outside-toplevel
+        from application.views.host import _scope_hosts_to_user, archive_hosts
+        module = request.form.get('module', '')
+        target = url_for('.filtered', module=module or None)
+        allowed = [kind for kind, right in ((False, 'host'), (True, 'objects'))
+                   if current_user.has_right(right)]
+        hosts = list(_scope_hosts_to_user(Host.objects(
+            hostname__in=request.form.getlist('hostname'),
+            object_type__ne='template', deleted_at__exists=False)))
+        if not hosts:
+            flash('Tick the hosts to delete.', 'error')
+            return redirect(target)
+        chosen = [host for host in hosts if bool(host.is_object) in allowed]
+        archived = archive_hosts(
+            chosen, f'Deleted on Data Quality, Filtered Hosts of {module} '
+                    f'(by {current_user.email})')
+        flash(f'Moved {archived} host(s) to the Archive', 'success')
+        if len(chosen) < len(hosts):
+            flash(f'{len(hosts) - len(chosen)} host(s) kept: you need the Hosts or '
+                  'Objects right for them.', 'error')
+        return redirect(target)
 
     @expose('/cleanup', methods=['GET', 'POST'])
     def cleanup(self):
