@@ -344,19 +344,46 @@
     <div class="dq-section-head" id="duplicates">
         <h2>
             Possible duplicate hostnames
-            <small class="text-muted">(top {{ duplicates|length }})</small>
+            <small class="text-muted">({% if totals.duplicate_clusters > duplicates|length %}first {{ duplicates|length }} of {% endif %}{{ totals.duplicate_clusters }})</small>
         </h2>
-        <span class="dq-tools"><a href="?export=duplicates"><i class="fa fa-download"></i> CSV</a></span>
+        <span class="dq-tools">
+            {% if totals.duplicate_clusters > duplicates|length %}
+            <a href="?duplicates=all#duplicates" class="mr-3"><i class="fa fa-list"></i> Show all</a>
+            {% elif all_duplicates and totals.duplicate_clusters > duplicate_limit %}
+            <a href="?#duplicates" class="mr-3">Show the first {{ duplicate_limit }}</a>
+            {% endif %}
+            <a href="?export=duplicates"><i class="fa fa-download"></i> CSV</a></span>
     </div>
     <p class="text-muted" style="font-size: 0.85em; margin-bottom: 0.5rem;">
         Only names carried by two or more live hosts. An archived twin is
         shown as context on such a group, but never makes a group on its own.
+        A click on a name shows its labels and inventory.
     </p>
     {% if duplicates %}
     {% set can_archive = current_user.has_right('host') %}
-    <form method="POST" action="{{ url_for('.archive_duplicates') }}"
+    {% set dup_accounts = [] %}
+    {% for cluster in duplicates %}{% for member in cluster %}
+    {% if not member.archived and (member.account or '') not in dup_accounts %}{% set _ = dup_accounts.append(member.account or '') %}{% endif %}
+    {% endfor %}{% endfor %}
+    <form method="POST" action="{{ url_for('.archive_duplicates') }}" id="dup_form"
           onsubmit="return confirm('Archive the ticked hosts? They can be restored from Objects > Archive.');">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+    {% if can_archive %}
+    <div class="d-flex flex-wrap align-items-center mb-2" style="gap: 0.5rem;">
+        <span class="small text-muted">Tick the hosts of</span>
+        <div class="toggle-chips">
+            {% for account in dup_accounts | sort %}
+            <label class="toggle-chip">
+                <input type="checkbox" class="dup-account" value="{{ account }}">
+                <span>{{ account or '(no account)' }}</span>
+            </label>
+            {% endfor %}
+        </div>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="dup_keep_one"
+                title="Tick every live host of a group except the first one">All but one per group</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="dup_none">Untick all</button>
+    </div>
+    {% endif %}
     <div class="app-card dq-card"><div class="table-responsive">
         <table class="table table-sm">
             <thead>
@@ -364,32 +391,25 @@
             </thead>
             <tbody>
                 {% for cluster in duplicates %}
-                <tr>
+                <tr class="dup-group">
                     <td><code>{{ cluster|length }}</code></td>
                     <td>
                         {% for member in cluster %}
-                        <span class="mr-3" style="white-space: nowrap; display: inline-block;">
-                        {% if member.archived %}
-                        {% if archive_list_url %}
-                        <a href="{{ archive_list_url }}?flt0_0={{ member.name }}"
-                           class="badge badge-light" style="text-decoration:none;"
-                           title="Archived host">{{ member.name }} <em>(archived)</em></a>
-                        {% else %}
-                        <span class="badge badge-light"
-                              title="Archived host">{{ member.name }} <em>(archived)</em></span>
-                        {% endif %}
-                        {% else %}
-                        {% if can_archive %}
-                        <input type="checkbox" name="host_id" value="{{ member.id }}"
+                        <span class="mr-3 dup-member" style="white-space: nowrap; display: inline-block;"
+                              data-attributes="{{ member.attributes|tojson|forceescape }}">
+                        {% if can_archive and not member.archived %}
+                        <input type="checkbox" class="dup-host" name="host_id" value="{{ member.id }}"
+                               data-account="{{ member.account or '' }}"
                                id="dup_{{ member.id }}" aria-label="Archive {{ member.name }}">
                         {% endif %}
-                        {% if hostname_filter_idx is not none %}
-                        <a href="{{ host_list_url }}?flt0_{{ hostname_filter_idx }}={{ member.name }}"
-                           class="badge badge-secondary"
-                           style="text-decoration:none;">{{ member.name }}</a>
-                        {% else %}
-                        <span class="badge badge-secondary">{{ member.name }}</span>
-                        {% endif %}
+                        <a href="#" class="attr-open badge {{ 'badge-light' if member.archived else 'badge-secondary' }}"
+                           style="text-decoration:none;" title="Show labels and inventory">{{ member.name }}{% if member.archived %} <em>(archived)</em>{% endif %}</a>
+                        {% if member.archived and archive_list_url %}
+                        <a href="{{ archive_list_url }}?flt0_0={{ member.name }}" class="text-muted small"
+                           title="Open in the Archive"><i class="fa fa-external-link"></i></a>
+                        {% elif not member.archived and hostname_filter_idx is not none %}
+                        <a href="{{ host_list_url }}?flt0_{{ hostname_filter_idx }}={{ member.name }}" class="text-muted small"
+                           title="Open in the host list"><i class="fa fa-external-link"></i></a>
                         {% endif %}
                         <small class="text-muted">{{ member.account or 'no account' }}</small>
                         </span>
@@ -402,9 +422,41 @@
     </div></div>
     {% if can_archive %}
     <button type="submit" class="btn btn-danger btn-sm mb-4">
-        <i class="fa fa-archive"></i> Archive ticked hosts</button>
+        <i class="fa fa-archive"></i> Archive <span id="dup_count">0</span> ticked host(s)</button>
+    <script>
+        (function () {
+            var boxes = Array.prototype.slice.call(document.querySelectorAll('.dup-host'));
+            function count() {
+                document.getElementById('dup_count').textContent =
+                    boxes.filter(function (box) { return box.checked; }).length;
+            }
+            boxes.forEach(function (box) { box.addEventListener('change', count); });
+            document.querySelectorAll('.dup-account').forEach(function (chip) {
+                chip.addEventListener('change', function () {
+                    boxes.forEach(function (box) {
+                        if (box.dataset.account === chip.value) { box.checked = chip.checked; }
+                    });
+                    count();
+                });
+            });
+            document.getElementById('dup_keep_one').addEventListener('click', function () {
+                document.querySelectorAll('.dup-group').forEach(function (group) {
+                    group.querySelectorAll('.dup-host').forEach(function (box, index) {
+                        box.checked = index > 0;
+                    });
+                });
+                count();
+            });
+            document.getElementById('dup_none').addEventListener('click', function () {
+                boxes.forEach(function (box) { box.checked = false; });
+                document.querySelectorAll('.dup-account').forEach(function (chip) { chip.checked = false; });
+                count();
+            });
+        }());
+    </script>
     {% endif %}
     </form>
+    {% include 'admin/_attribute_panel.html' %}
     {% else %}
     <p class="text-muted mb-4">No duplicate-looking hostnames found.</p>
     {% endif %}

@@ -148,6 +148,22 @@ def _missing_cmdb_fields(host, cmdb_models, all_required):
     return [k for k in expected if not got.get(k, '').strip()]
 
 
+def _attach_duplicate_attributes(clusters):
+    """
+    Give every member of the shown duplicate groups the labels and
+    inventory of its host as (name, text) pairs, for the attribute panel.
+    One query for all of them, the dashboard pass reads only a few fields.
+    """
+    ids = [member['id'] for cluster in clusters for member in cluster]
+    hosts = {str(host.id): host for host in
+             Host.objects(id__in=ids).only('labels', 'inventory')}
+    for cluster in clusters:
+        for member in cluster:
+            host = hosts.get(member['id'])
+            member['attributes'] = _attribute_pairs(
+                {**(host.labels or {}), **(host.inventory or {})}) if host else []
+
+
 def _duplicate_clusters(normalized):
     """
     Turn the normalized-name buckets into the duplicate list.
@@ -157,7 +173,8 @@ def _duplicate_clusters(normalized):
     replaced, and reporting those buried the real duplicates. So a cluster
     needs at least two LIVE members to be listed; archived members ride
     along on those clusters as context (they explain where a name comes
-    from). Archived entries sort last, then alphabetically.
+    from). Archived entries sort last, then alphabetically. All groups,
+    the biggest first; the dashboard shows the first _DUPLICATE_HOST_LIMIT.
     """
     clusters = [
         sorted(cluster, key=lambda m: (m['archived'], m['name'].lower()))
@@ -165,7 +182,7 @@ def _duplicate_clusters(normalized):
         if sum(1 for member in cluster if not member['archived']) > 1
     ]
     clusters.sort(key=lambda members: -len(members))
-    return clusters[:_DUPLICATE_HOST_LIMIT]
+    return clusters
 
 
 def _annotate_freshness(per_source, now):
@@ -584,6 +601,10 @@ class DataQualityView(BaseView):
         if export:
             return self._export(export, data)
 
+        all_duplicates = request.args.get('duplicates') == 'all'
+        if not all_duplicates:
+            data['duplicates'] = data['duplicates'][:_DUPLICATE_HOST_LIMIT]
+        _attach_duplicate_attributes(data['duplicates'])
         idx = _host_filter_indices()
         try:
             account_edit_url = url_for('accounts.edit_view')
@@ -604,6 +625,8 @@ class DataQualityView(BaseView):
             account_filter_idx=idx.get('Account'),
             hostname_filter_idx=idx.get('Hostname'),
             stale_filter_idx=idx.get('Stale'),
+            all_duplicates=all_duplicates,
+            duplicate_limit=_DUPLICATE_HOST_LIMIT,
             **data,
         )
 
