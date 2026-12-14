@@ -55,6 +55,26 @@ eq(native.cache, {}, 'cache of the CMDB host')
 eq(native.source_account_id, CMDB_SOURCE_ACCOUNT_ID, 'account of the CMDB host')
 eq(native.set_account(ACCOUNT), False, 'the CMDB host stays locked')
 
+# Several templates at once, in the order of the list; one the host
+# already has is not added twice
+second = Host(hostname='tpl2', object_type='template', is_object=True)
+second.save()
+third = Host(hostname='tpl3', object_type='template', is_object=True)
+third.save()
+check(f'{base}process_template_assignment', 302, method='post', data={
+    'host_ids': str(imported.id), 'csrf_token': token,
+    'template_id': [str(third.id), str(template.id), str(second.id)]})
+imported.reload()
+eq([entry.hostname for entry in imported.cmdb_templates], ['tpl', 'tpl3', 'tpl2'],
+   'several templates appended in order')
+
+# Several templates off at once, the others stay
+check(f'{base}process_template_removal', 302, method='post', data={
+    'host_ids': str(imported.id), 'csrf_token': token,
+    'template_id': [str(template.id), str(second.id)]})
+imported.reload()
+eq([entry.hostname for entry in imported.cmdb_templates], ['tpl3'], 'two templates removed')
+
 # Mounted under a path prefix (mod_wsgi, proxy), the list hands the
 # dialog a return address with the prefix, and the redirect keeps it.
 import re

@@ -3,7 +3,7 @@
         <div class="app-card" style="margin-top: 1.5rem;">
             <div class="app-hero" style="margin: -1.5rem -1.5rem 1.25rem; border-radius: 12px 12px 0 0;">
                 <h2>Set CMDB Template</h2>
-                <p>Assign a template to {{ ids|length }} host(s).</p>
+                <p>Assign templates to {{ ids|length }} host(s).</p>
             </div>
             <form method="POST" action="{{ url_for('.process_template_assignment') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -11,17 +11,14 @@
                 <input type="hidden" name="return_to" value="{{ return_to or '' }}">
 
                 <div class="form-group">
-                    <label for="template_id">Select template</label>
-                    <select class="form-control" id="template_id" name="template_id" required>
-                        <option value="">Choose a template…</option>
-                        {% for template in templates %}
-                        <option value="{{ template.id }}">{{ template.hostname }}</option>
-                        {% endfor %}
-                    </select>
+                    <label>Templates, appended in this order to the ones a host has</label>
+                    {% with checklist_templates=templates, checklist_id='setTemplateList' %}
+                    {% include 'admin/_template_checklist.html' %}
+                    {% endwith %}
                 </div>
 
                 <div class="form-group mb-0">
-                    <button type="submit" class="btn btn-primary">Apply Template</button>
+                    <button type="submit" class="btn btn-primary">Apply Templates</button>
                     <a href="{{ return_to or url_for('.index_view') }}" class="btn btn-secondary">Cancel</a>
                 </div>
             </form>
