@@ -415,6 +415,40 @@ class Rule():
         self._iter_rule_docs()
         return self._rule_docs_cache[3]
 
+    def rule_hit(self, rule, hostname):
+        """
+        Do the conditions of one prepared rule (see _iter_rule_docs) match
+        the host whose attributes the engine holds?
+
+        Returns (hit, match_reasons, no_match_reason). With debug on, the
+        reasons name the conditions that made the rule hit (the matching
+        one of an 'any' rule, all of an 'all' rule) or the one that failed
+        (the first of an 'all' rule, the last checked of an 'any' rule).
+        """
+        # Reset per rule, so the hit of a prior rule or host can't leak
+        # into this rule's FIRST_MATCHING_TAG/VALUE (the engine instance
+        # is reused, and anyway-condition rules never call handle_match).
+        self.first_matching_tag = None
+        self.first_matching_value = None
+        condition_typ = rule['condition_typ']
+        conditions = rule['conditions']
+        if condition_typ == 'anyway':
+            return True, [], None
+        if condition_typ == 'any':
+            no_match_reason = None
+            for condition in conditions:
+                if self.handle_match(condition, hostname):
+                    return True, [dict(condition)] if self.debug else [], None
+                if self.debug:
+                    no_match_reason = dict(condition)
+            return False, [], no_match_reason
+        if condition_typ == 'all':
+            for condition in conditions:
+                if not self.handle_match(condition, hostname):
+                    return False, [], dict(condition) if self.debug else None
+            return True, [dict(c) for c in conditions] if self.debug else [], None
+        return False, [], None
+
     # pylint: disable=too-many-branches,too-many-statements
     def check_rules(self, hostname):
         """
@@ -444,46 +478,9 @@ class Rule():
                 logger.debug('##########################')
             if rule['list']:
                 continue
-            # Reset per rule, so the hit of a prior rule or host can't leak
-            # into this rule's FIRST_MATCHING_TAG/VALUE (the engine instance
-            # is reused, and anyway-condition rules never call handle_match).
-            self.first_matching_tag = None
-            self.first_matching_value = None
-            rule_hit = False
             debug_data = None
             condition_typ = rule['condition_typ']
-            conditions = rule['conditions']
-
-            no_match_reason = None
-            # Every condition that made the rule hit: the one that matched
-            # for 'any' rules, all of them for 'all' rules.
-            match_reasons = []
-            if condition_typ == 'any':
-                for condition in conditions:
-                    if self.handle_match(condition, hostname):
-                        rule_hit = True
-                        no_match_reason = None
-                        if self.debug:
-                            match_reasons = [dict(condition)]
-                        break # We have a hit, no need to check more
-                    if self.debug:
-                        no_match_reason = dict(condition)
-
-            elif condition_typ == 'all':
-                rule_hit = True
-                for condition in conditions:
-                    if not self.handle_match(condition, hostname):
-                        rule_hit = False
-                        if self.debug:
-                            no_match_reason = dict(condition)
-                        break # One was no hit, no need for loop
-                if self.debug and rule_hit:
-                    # The rule only hits because every condition matched,
-                    # so all of them are the reason, not just one.
-                    match_reasons = [dict(c) for c in conditions]
-
-            elif condition_typ == 'anyway':
-                rule_hit = True
+            rule_hit, match_reasons, no_match_reason = self.rule_hit(rule, hostname)
 
 
             if self.debug:
