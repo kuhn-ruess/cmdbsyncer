@@ -446,7 +446,7 @@
           <span class="muted">After filter / rewrite rules</span>
         </div>
         <div class="debug-card-body">
-          {{ render_kv(filtered) if filtered else '<div class="debug-empty">No filter/rewrite rules apply — same as full attribute list below.</div>' | safe }}
+          {{ render_kv(filtered) if filtered else '<div class="debug-empty">No Filter rule whitelists an attribute for this host, so the export gets none of the attributes below. Checkmk still gets those starting with cmdbsyncer/.</div>' | safe }}
         </div>
       </div>
 
