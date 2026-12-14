@@ -1,0 +1,58 @@
+{% extends 'admin/master.html' %}
+
+{% block body %}
+<div class="container-fluid" style="max-width: 1200px; margin: 1.25rem auto;">
+  <p class="mb-2"><a href="{{ list_url }}"><i class="fa fa-arrow-left"></i> Back to the rules</a></p>
+  <h4 class="mb-1">Where does <a href="{{ edit_url }}">{{ rule.name }}</a> match?</h4>
+  <p class="text-muted small mb-3">
+    Only the conditions are checked, against the attributes
+    {% if stage == 'filter' %}after the rewrites of {{ result.module or 'no module' }}{% else %}before any rewrite{% endif %}.
+    {% if not rule.enabled %}<span class="badge badge-warning">disabled</span> The rule is checked anyway.{% endif %}
+    A rule with Last Match before it can still stop the run first.
+  </p>
+
+  {% if result.error %}
+  <div class="alert alert-info">{{ result.error }}</div>
+  {% else %}
+  <div class="d-flex align-items-center mb-2" style="gap: 0.75rem;">
+    <strong>
+      {% if result.total %}Matches {{ result.total }} of {{ result.checked }} hosts and objects
+      {% else %}Matches none of {{ result.checked }} hosts and objects{% endif %}
+    </strong>
+    {% if result.total > limit %}<span class="text-muted small">(the first {{ limit }} listed)</span>{% endif %}
+    {% if result.hosts %}
+    <input type="search" class="form-control form-control-sm ml-auto" id="rm_filter"
+           placeholder="Filter hostnames" style="max-width: 16rem;">
+    <button type="button" class="btn btn-outline-secondary btn-sm attr-csv"
+            data-rows=".rm-row" data-file="rule_matches.csv"><i class="fa fa-download"></i> CSV</button>
+    {% endif %}
+  </div>
+  {% if result.hosts %}
+  <div class="app-card"><div class="table-responsive">
+    <table class="table table-sm mb-0">
+      <thead><tr><th>Hostname</th><th>Source account</th><th>Type</th></tr></thead>
+      <tbody>
+        {% for host, attributes in result.hosts %}
+        <tr class="rm-row" data-name="{{ host.hostname|lower }}"
+            data-attributes="{{ attributes|tojson|forceescape }}">
+          <td><a href="#" class="attr-open" title="Show the attributes the rule saw">{{ host.hostname }}</a></td>
+          <td class="text-muted">{{ host.source_account_name or '' }}</td>
+          <td class="text-muted">{{ host.object_type or '' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+  {% include 'admin/_attribute_panel.html' %}
+  <script>
+    document.getElementById('rm_filter').addEventListener('input', function () {
+      var term = this.value.trim().toLowerCase();
+      document.querySelectorAll('.rm-row').forEach(function (row) {
+        row.style.display = term && row.dataset.name.indexOf(term) === -1 ? 'none' : '';
+      });
+    });
+  </script>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

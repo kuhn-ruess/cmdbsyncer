@@ -15,6 +15,7 @@ from flask_login import current_user
 from flask_admin.form import rules
 from markupsafe import Markup, escape
 from application.views.default import DefaultModelView
+from application.views.rule_matches import RuleMatchesMixin
 from application.modules.rule.models import filter_actions, rule_types, condition_types
 from application.modules.rule.list_source import is_list_rule, parse_rule_list
 from application.docu_links import docu_links
@@ -575,10 +576,11 @@ class RuleModelView(DefaultModelView):
 
 #.
 #   .-- Filter
-class FiltereModelView(DefaultModelView):
+class FiltereModelView(RuleMatchesMixin, DefaultModelView):
     """
     Filter
     """
+    match_stage = 'filter'
 
     can_export = True
 
@@ -760,10 +762,11 @@ def _render_attribute_rewrite(_view, _context, model, _name):
     return Markup(html)
 
 
-class RewriteAttributeView(RuleModelView):
+class RewriteAttributeView(RuleMatchesMixin, RuleModelView):  # pylint: disable=too-many-ancestors
     """
     Custom Attribute Model View
     """
+    match_stage = 'rewrite'
     jinja_help_fields = ('new_attribute_name', 'new_value')
     jinja_help_note = 'Rendered as Jinja when the Operation is set to Jinja.'
 

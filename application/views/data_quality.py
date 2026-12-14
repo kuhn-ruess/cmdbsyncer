@@ -160,7 +160,7 @@ def _attach_duplicate_attributes(clusters):
     for cluster in clusters:
         for member in cluster:
             host = hosts.get(member['id'])
-            member['attributes'] = _attribute_pairs(
+            member['attributes'] = attribute_pairs(
                 {**(host.labels or {}), **(host.inventory or {})}) if host else []
 
 
@@ -459,14 +459,14 @@ def _change_template_plan(mode, names, plan, apply):
     }
 
 
-def _attribute_pairs(attributes):
+def attribute_pairs(attributes):
     """The attributes as sorted (name, text) pairs for the attribute panel."""
     return sorted((name, value if isinstance(value, str)
                    else json.dumps(value, default=str))
                   for name, value in attributes.items())
 
 
-def _filter_modules():
+def filter_modules():
     """
     The modules with Filter rules, label -> loader of their rules (a dict
     with 'filter' and 'rewrite'). Ansible has a rule set per project.
@@ -512,7 +512,7 @@ def _filtered_hosts(module):
     from application.helpers.get_account import mask_account_secrets
     from application.modules.plugin import Plugin
     from application.views.host import _scope_hosts_to_user
-    rules = _filter_modules()[module]()
+    rules = filter_modules()[module]()
     plugin = Plugin()
     plugin.rewrite = rules['rewrite']
     query = _scope_hosts_to_user(Host.objects(
@@ -524,7 +524,7 @@ def _filtered_hosts(module):
             outcomes = rules['filter'].get_outcomes(
                 host, attributes, persist_cache=False, use_cache=False)
             if outcomes.get('ignore_host'):
-                hosts.append((host, _attribute_pairs(attributes)))
+                hosts.append((host, attribute_pairs(attributes)))
     return hosts[:_FILTERED_LIMIT], len(hosts), query.count()
 
 
@@ -557,7 +557,7 @@ def _untemplated_hosts(hidden_accounts=()):
             hidden.append(None)
         query = query.filter(source_account_name__nin=hidden)
     # Labels and inventory, the inventory wins as in the exports
-    hosts = [(host, _attribute_pairs({**(host.labels or {}), **(host.inventory or {})}))
+    hosts = [(host, attribute_pairs({**(host.labels or {}), **(host.inventory or {})}))
              for host in query.order_by('hostname').limit(_UNTEMPLATED_LIMIT)]
     return hosts, query.count(), sorted(accounts.items())
 
@@ -693,7 +693,7 @@ class DataQualityView(BaseView):
         """
         if request.method == 'POST':
             return self._archive_filtered()
-        modules = list(_filter_modules())
+        modules = list(filter_modules())
         module = request.args.get('module', '')
         result = None
         if module:
