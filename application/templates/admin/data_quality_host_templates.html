@@ -115,8 +115,30 @@
         {% if untemplated is none %}
         <a class="btn btn-secondary" href="{{ url_for('.host_templates', untemplated=1) }}">
             <i class="fa fa-list"></i> Show hosts without templates</a>
-        {% elif not untemplated %}
-        <p class="text-muted mb-0">Every host has a template.</p>
+        {% else %}
+        {% if untemplated_accounts | length > 1 or hidden_accounts %}
+        <form method="GET" action="{{ url_for('.host_templates') }}" class="mb-3" id="ut_accounts">
+            <input type="hidden" name="untemplated" value="1"/>
+            <div class="small text-muted mb-1">Accounts, click to hide their hosts</div>
+            <div class="toggle-chips">
+                {% for account, count in untemplated_accounts %}
+                <label class="toggle-chip chip-hide" title="Hide or show the hosts of {{ account or 'no account' }}">
+                    <input type="checkbox" name="hide_account" value="{{ account }}"
+                           {% if account in hidden_accounts %}checked{% endif %}>
+                    <span>{{ account or '(no account)' }} <small>{{ count }}</small></span>
+                </label>
+                {% endfor %}
+            </div>
+            <noscript><button type="submit" class="btn btn-outline-secondary btn-sm mt-2">Apply</button></noscript>
+        </form>
+        <script>
+            document.querySelectorAll('#ut_accounts input[type=checkbox]').forEach(function (box) {
+                box.addEventListener('change', function () { box.form.submit(); });
+            });
+        </script>
+        {% endif %}
+        {% if not untemplated %}
+        <p class="text-muted mb-0">{% if hidden_accounts %}No host without a template in the other accounts.{% else %}Every host has a template.{% endif %}</p>
         {% else %}
         <p class="text-muted">
             {{ untemplated_total }} host(s) without a template{% if untemplated_total > untemplated|length %},
@@ -126,25 +148,30 @@
               onsubmit="return confirm('Assign the ticked templates to the ticked hosts?');">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <input type="hidden" name="untemplated" value="1"/>
+            {% for account in hidden_accounts %}
+            <input type="hidden" name="hide_account" value="{{ account }}"/>
+            {% endfor %}
             <div class="form-group">
-                <label>Templates</label>
-                <div style="max-height: 180px; overflow-y: auto;">
+                <div class="d-flex align-items-center mb-1" style="gap: 0.75rem;">
+                    <span class="small text-muted">Templates to assign</span>
+                    <input type="search" class="form-control form-control-sm" id="ut_tpl_filter"
+                           placeholder="Filter templates" aria-label="Filter templates" style="max-width: 14rem;">
+                </div>
+                <div class="toggle-chips" style="max-height: 9rem; overflow-y: auto;">
                     {% for tpl in templates %}
-                    <div class="form-check form-check-inline">
-                        <input class="form-check-input" type="checkbox" name="template_id"
-                               value="{{ tpl.id }}" id="ut_tpl_{{ tpl.id }}">
-                        <label class="form-check-label" for="ut_tpl_{{ tpl.id }}">{{ tpl.hostname }}</label>
-                    </div>
+                    <label class="toggle-chip ut-tpl" data-name="{{ tpl.hostname|lower }}">
+                        <input type="checkbox" name="template_id" value="{{ tpl.id }}">
+                        <span>{{ tpl.hostname }}</span>
+                    </label>
                     {% endfor %}
                 </div>
             </div>
-            <div class="form-inline mb-2" style="gap: 0.5rem;">
+            <div class="d-flex align-items-center mb-2" style="gap: 0.75rem;">
                 <input type="search" class="form-control form-control-sm" id="ut_filter"
-                       placeholder="Filter hostnames" aria-label="Filter hostnames">
-                <div class="form-check">
-                    <input class="form-check-input" type="checkbox" id="ut_all">
-                    <label class="form-check-label" for="ut_all">Tick all shown</label>
-                </div>
+                       placeholder="Filter hostnames" aria-label="Filter hostnames" style="max-width: 14rem;">
+                <label class="toggle-chip">
+                    <input type="checkbox" id="ut_all"><span>Tick all shown</span>
+                </label>
             </div>
             <div class="table-scroll" style="max-height: 420px; overflow-y: auto;">
                 <table class="table table-sm mb-2">
@@ -164,7 +191,8 @@
             </div>
             {% if current_user.has_right('host') %}
             <button type="submit" class="btn btn-primary">
-                <i class="fa fa-tags"></i> Assign to <span id="ut_count">0</span> host(s)</button>
+                <i class="fa fa-tags"></i> Assign <span id="ut_tpl_count">0</span> template(s)
+                to <span id="ut_count">0</span> host(s)</button>
             {% endif %}
         </form>
         <script>
@@ -176,9 +204,25 @@
                         function (row) { return row.style.display !== 'none'; });
                 }
                 function count() {
-                    var el = document.getElementById('ut_count');
-                    if (el) { el.textContent = document.querySelectorAll('.ut-host:checked').length; }
+                    var hosts = document.getElementById('ut_count');
+                    var templates = document.getElementById('ut_tpl_count');
+                    if (hosts) { hosts.textContent = document.querySelectorAll('.ut-host:checked').length; }
+                    if (templates) {
+                        templates.textContent = document.querySelectorAll('.ut-tpl input:checked').length;
+                    }
                 }
+                // A ticked template stays visible while filtering
+                var tplFilter = document.getElementById('ut_tpl_filter');
+                tplFilter.addEventListener('input', function () {
+                    var text = tplFilter.value.trim().toLowerCase();
+                    document.querySelectorAll('.ut-tpl').forEach(function (chip) {
+                        chip.hidden = text !== '' && !chip.querySelector('input').checked
+                            && chip.dataset.name.indexOf(text) === -1;
+                    });
+                });
+                document.querySelectorAll('.ut-tpl input').forEach(function (box) {
+                    box.addEventListener('change', count);
+                });
                 filter.addEventListener('input', function () {
                     var text = filter.value.toLowerCase();
                     document.querySelectorAll('.ut-row').forEach(function (row) {
@@ -194,6 +238,7 @@
                 });
             }());
         </script>
+        {% endif %}
         {% endif %}
     </div>
 </div>

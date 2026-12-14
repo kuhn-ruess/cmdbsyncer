@@ -445,10 +445,13 @@ def _change_template_plan(mode, names, plan, apply):
 _UNTEMPLATED_LIMIT = 1000
 
 
-def _untemplated_hosts():
+def _untemplated_hosts(hidden_accounts=()):
     """
     The live hosts and objects without any template the user may see,
-    sorted by name, at most _UNTEMPLATED_LIMIT. Returns (hosts, total).
+    sorted by name, at most _UNTEMPLATED_LIMIT, leaving out the hosts of
+    ``hidden_accounts`` ('' = hosts without an account).
+    Returns (hosts, total, accounts), accounts being the (name, count) of
+    every source account among them before the hiding.
     """
     # pylint: disable-next=import-outside-toplevel
     from application.views.host import _scope_hosts_to_user
@@ -456,7 +459,18 @@ def _untemplated_hosts():
         Q(cmdb_templates__size=0) | Q(cmdb_templates__exists=False),
         object_type__ne='template', deleted_at__exists=False,
     )).only('hostname', 'source_account_name', 'object_type')
-    return list(query.order_by('hostname').limit(_UNTEMPLATED_LIMIT)), query.count()
+    accounts = Counter()
+    for row in query.aggregate([{'$group': {'_id': '$source_account_name',
+                                            'count': {'$sum': 1}}}]):
+        accounts[row['_id'] or ''] += row['count']
+    if hidden_accounts:
+        hidden = list(hidden_accounts)
+        if '' in hidden:
+            # $nin with null also drops the hosts where the field is missing
+            hidden.append(None)
+        query = query.filter(source_account_name__nin=hidden)
+    hosts = list(query.order_by('hostname').limit(_UNTEMPLATED_LIMIT))
+    return hosts, query.count(), sorted(accounts.items())
 
 
 def _csv_response(filename, header, rows):
@@ -673,9 +687,10 @@ class DataQualityView(BaseView):
 
     def _render_host_templates(self, templates, form, result):
         """The Templates page of Data Quality."""
-        untemplated, untemplated_total = (_untemplated_hosts()
-                                          if request.args.get('untemplated')
-                                          else (None, 0))
+        hidden_accounts = request.args.getlist('hide_account')
+        untemplated, untemplated_total, untemplated_accounts = (
+            _untemplated_hosts(hidden_accounts) if request.args.get('untemplated')
+            else (None, 0, []))
         # Pasted CSV offers templates by column value, as the host import
         table = pasted_table(form['hostnames'])
         columns = [col for col in table[0] if col != table[2]] if table else []
@@ -685,12 +700,15 @@ class DataQualityView(BaseView):
                            templates=templates, form=form, result=result,
                            columns=columns, all_values=all_values,
                            untemplated=untemplated, untemplated_total=untemplated_total,
+                           untemplated_accounts=untemplated_accounts,
+                           hidden_accounts=hidden_accounts,
                            untemplated_limit=_UNTEMPLATED_LIMIT)
 
     @staticmethod
     def _assign_untemplated(templates):
         """Give the ticked templates to the ticked hosts without templates."""
-        target = url_for('.host_templates', untemplated=1)
+        target = url_for('.host_templates', untemplated=1,
+                         hide_account=request.form.getlist('hide_account'))
         if not current_user.has_right('host'):
             flash('You need the Hosts right to change templates.', 'error')
             return redirect(target)
