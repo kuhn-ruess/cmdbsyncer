@@ -273,6 +273,60 @@ class FilterHasCmdbTemplate(BaseMongoEngineFilter):
         return "is"
 
 
+class FilterProject(BaseMongoEngineFilter):
+    """The hosts of a project, or with "-" those without one."""
+
+    def apply(self, query, value):
+        value = (value or '').strip()
+        if value == '-':
+            return query.filter(Q(project__exists=False) | Q(project=None) | Q(project=''))
+        return query.filter(project=value) if value else query
+
+    def operation(self):
+        return "is"
+
+
+class FilterNoAutodelete(BaseMongoEngineFilter):
+    """The hosts an import never archives (No Autodelete), or the others."""
+
+    def apply(self, query, value):
+        value = (value or '').strip().lower()
+        if value == 'yes':
+            return query.filter(no_autodelete=True)
+        if value == 'no':
+            return query.filter(no_autodelete__ne=True)
+        return query
+
+    def operation(self):
+        return "is"
+
+
+class FilterLabelMissing(BaseMongoEngineFilter):
+    """
+    The hosts without a value for a label: neither their own labels
+    carry one (missing, null or empty), nor one of their active
+    templates, whose labels fill what the host does not have itself.
+    """
+
+    def apply(self, query, value):
+        try:
+            key = _validate_filter_key(value or '')
+        except ValueError as error:
+            flash(str(error), 'danger')
+            return False
+        path = f'labels.{key}'
+        providing = Host.objects(__raw__={
+            'object_type': 'template', 'deleted_at': {'$exists': False},
+            path: {'$exists': True, '$nin': [None, '']},
+        }).scalar('id')
+        return query.filter(
+            Q(__raw__={'$or': [{path: {'$exists': False}}, {path: None}, {path: ''}]})
+            & Q(cmdb_templates__nin=list(providing)))
+
+    def operation(self):
+        return "key"
+
+
 def _build_keyvalue_pipeline(field, value):
     """
     Build a MongoDB `$or` pipeline for a "key:value" label/inventory
