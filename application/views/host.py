@@ -22,6 +22,7 @@ from flask_wtf.csrf import generate_csrf
 from wtforms import HiddenField, StringField, BooleanField, SelectField
 from wtforms.validators import Optional
 from markupsafe import Markup, escape
+from bson import ObjectId
 from mongoengine.errors import DoesNotExist
 
 # pylint: disable=import-error
@@ -1033,8 +1034,8 @@ class _SoftDeleteHostMixin:
     """
     # pylint: disable=too-few-public-methods
 
-    def delete_model(self, model):
-        """Soft-delete the host instead of removing the document."""
+    def _archive_model(self, model):
+        """Soft-delete one host, the cleanup hooks of the view first."""
         # Best-effort hook chain for any subclass-specific cleanup
         # (e.g. Checkmk pool seat accounting in HostModelView).
         try:
@@ -1045,12 +1046,29 @@ class _SoftDeleteHostMixin:
         actor = getattr(current_user, 'email', None) or 'web UI'
         model.soft_delete(reason=f"deleted via UI by {actor}")
         model.save()
+
+    def delete_model(self, model):
+        """Soft-delete the host instead of removing the document."""
+        self._archive_model(model)
         flash(
             f'"{getattr(model, "hostname", "object")}" archived '
             '(soft-deleted). Restore or hard-delete from Objects → Archive.',
             'success',
         )
         return True
+
+    @action('delete', 'Delete', 'Are you sure you want to delete selected records?')
+    def action_delete(self, ids):
+        """
+        Bulk Delete: archive every selected host the list shows, then one
+        message for all of them instead of one per host.
+        """
+        valid = [ObjectId(pk) for pk in ids if ObjectId.is_valid(pk)]
+        hosts = list(self.get_query().filter(pk__in=valid))
+        for host in hosts:
+            self._archive_model(host)
+        flash(f'{len(hosts)} archived (soft-deleted). Restore or hard-delete '
+              'from Objects → Archive.', 'success')
 
 
 class _LifecycleBulkActionsMixin:
