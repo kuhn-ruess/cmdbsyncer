@@ -78,6 +78,9 @@ from application.views.host_filters import (
     FilterCmdbTemplate,
     FilterHasCmdbTemplate,
     FilterAccountNot,
+    FilterProject,
+    FilterNoAutodelete,
+    FilterLabelMissing,
     FilterLabelKeyAndValue,
     FilterInventoryKeyAndValue,
     FilterCheckmkAttributeKeyAndValue,
@@ -2056,6 +2059,22 @@ class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-met
            Host,
            'Account',
        ),
+       # Appended, see FilterSitePool
+       FilterProject(
+           Host,
+           'Project',
+           options=lambda: [('-', 'No project')] + [
+               (project.name, project.name) for project in Project.objects.order_by('name')],
+       ),
+       FilterNoAutodelete(
+           Host,
+           'No Autodelete',
+           options=(('yes', 'Set'), ('no', 'Not set')),
+       ),
+       FilterLabelMissing(
+           Host,
+           'Label missing',
+       ),
     )
 
     column_formatters = {
@@ -2966,6 +2985,28 @@ Impact Chain.
         del ids
         flash('Remove Template needs JavaScript enabled', 'error')
         return redirect(_safe_return_to(request.referrer))
+
+    def _bulk_no_autodelete(self, ids, protect):
+        """Set or clear No Autodelete on the selected hosts the user may see."""
+        changed = 0
+        for host in _scope_hosts_to_user(Host.objects(id__in=ids)):
+            if bool(host.no_autodelete) != protect:
+                host.no_autodelete = protect
+                host.save()
+                changed += 1
+        state = 'set' if protect else 'cleared'
+        flash(f'No Autodelete {state} on {changed} host(s).', 'success')
+        return redirect(_safe_return_to(request.referrer))
+
+    @action('autodelete_protect', 'Protect from Autodelete', None)
+    def action_autodelete_protect(self, ids):
+        """Set No Autodelete: an import never archives these hosts."""
+        return self._bulk_no_autodelete(ids, True)
+
+    @action('autodelete_allow', 'Allow Autodelete', None)
+    def action_autodelete_allow(self, ids):
+        """Clear No Autodelete."""
+        return self._bulk_no_autodelete(ids, False)
 
     @action('assign_project', 'Assign Project', None)
     def action_assign_project(self, ids):

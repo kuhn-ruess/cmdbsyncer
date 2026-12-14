@@ -527,8 +527,8 @@
        column_filters, which has to stay. The item text is the filter
        name, filters.js looks the filter up by it. #}
     {% set filter_sections = [
-        ('Host', ['Hostname', 'Account', 'Lifecycle State', 'Stale']),
-        ('Attributes', ['Label Key:Value', 'Inventory Key:Value',
+        ('Host', ['Hostname', 'Account', 'Project', 'Lifecycle State', 'Stale', 'No Autodelete']),
+        ('Attributes', ['Label Key:Value', 'Label missing', 'Inventory Key:Value',
                         'Checkmk Attribute Key:Value', 'Shadow Source Data']),
         ('Templates', ['CMDB Template', 'Has CMDB Template']),
         ('Checkmk pools', ['CMK Folder Pool', 'CMK Site Pool']),
