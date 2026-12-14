@@ -1,6 +1,6 @@
 {# Side panel with the attributes of a host. A click on an element with
    class attr-open shows the [name, value] pairs in the data-attributes
-   of its table row. A button with class attr-csv downloads the shown
+   of the closest element that has them, usually its table row. A button with class attr-csv downloads the shown
    rows of data-rows (a selector) as CSV named data-file: hostname, source
    account, type (the last three cells of a row) and one column per
    attribute. #}
@@ -52,7 +52,7 @@
         document.querySelectorAll('.attr-open').forEach(function (link) {
             link.addEventListener('click', function (event) {
                 event.preventDefault();
-                var row = link.closest('tr');
+                var row = link.closest('[data-attributes]');
                 if (activeRow) { activeRow.classList.remove('table-active'); }
                 activeRow = row;
                 row.classList.add('table-active');
