@@ -211,6 +211,15 @@ class FilterSitePool(BaseMongoEngineFilter):
         return "is"
 
 
+def _template_ids(value):
+    """The templates a CMDB Template filter value names: an id, or part of the name"""
+    try:
+        return [ObjectId(value)]
+    except (InvalidId, TypeError):
+        return list(Host.objects(object_type='template',
+                                 hostname__icontains=value).scalar('id'))
+
+
 class FilterCmdbTemplate(BaseMongoEngineFilter):
     """
     Filter hosts by an assigned CMDB template. Accepts either a
@@ -232,16 +241,7 @@ class FilterCmdbTemplate(BaseMongoEngineFilter):
         if not value:
             return query
 
-        ids = []
-        try:
-            ids = [ObjectId(value)]
-        except (InvalidId, TypeError):
-            templates = Host.objects(
-                object_type='template',
-                hostname__icontains=value,
-            ).only('id')
-            ids = [t.id for t in templates]
-
+        ids = _template_ids(value)
         if not ids:
             # No template matched — short-circuit to an empty result.
             return query.filter(hostname=None)
@@ -467,3 +467,32 @@ class HostnameAndLabelSearchMixin:  # pylint: disable=too-few-public-methods
             flash(f"Search rejected by database: {error}", 'danger')
             return query.filter(hostname=None)
         return filtered
+
+
+def negated(positive, operation):
+    """
+    The opposite of the filter class ``positive``: the hosts it leaves
+    out. Its condition is built on an unfiltered query and negated as a
+    whole, so both sides agree on every case (an empty key, a template
+    name that matches several templates, the hosts without lifecycle
+    state that count as active). An empty value filters nothing.
+    """
+    class Negated(positive):  # pylint: disable=too-few-public-methods
+        """See negated()"""
+
+        def apply(self, query, value):
+            """The hosts the condition of ``positive`` leaves out"""
+            matched = super().apply(Host.objects(), value)
+            if matched is False:
+                return False
+            condition = matched._query  # pylint: disable=protected-access
+            if not condition:
+                return query
+            return query.filter(Q(__raw__={'$nor': [condition]}))
+
+        def operation(self):
+            """The name of the negated operation"""
+            return operation
+
+    Negated.__name__ = Negated.__qualname__ = f'{positive.__name__}Not'
+    return Negated
