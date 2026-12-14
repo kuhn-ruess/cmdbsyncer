@@ -1,0 +1,104 @@
+{% extends 'admin/master.html' %}
+{% import 'admin/_data_quality_nav.html' as dq with context %}
+
+{% block body %}
+<div class="container-fluid" style="margin-top: 1rem;">
+    {{ dq.dq_nav('filtered', 'The hosts the Filter rules of a module leave out of its export (Ignore Hosts), after its rewrites.', docu_link) }}
+
+    <form method="GET" action="{{ url_for('.filtered') }}" class="app-card form-inline"
+          style="padding: 1rem; margin-bottom: 1rem; gap: 0.5rem;">
+        <label for="module">Module</label>
+        <select class="form-control" id="module" name="module" required>
+            <option value="">select a module</option>
+            {% for name in modules %}
+            <option value="{{ name }}" {% if name == module %}selected{% endif %}>{{ name }}</option>
+            {% endfor %}
+        </select>
+        <button type="submit" class="btn btn-primary">
+            <i class="fa fa-filter"></i> Show filtered hosts</button>
+    </form>
+
+    {% if result %}
+    <div class="app-card" style="padding: 1rem; margin-bottom: 1rem;">
+        {% if not result.hosts %}
+        <p class="text-muted mb-0">{{ module }} filters none of the {{ result.checked }} host(s).</p>
+        {% else %}
+        <p class="text-muted">
+            {{ module }} filters {{ result.total }} of {{ result.checked }} host(s){% if result.total > result.hosts|length %},
+            the first {{ result.hosts|length }} are listed{% endif %}.
+        </p>
+        {% set can_delete = current_user.has_right('host') or current_user.has_right('objects') %}
+        <form method="POST" action="{{ url_for('.filtered') }}" id="fh_form"
+              onsubmit="return confirm('Move the ticked hosts to the Archive?');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+        <input type="hidden" name="module" value="{{ module }}"/>
+        <div class="d-flex align-items-center mb-2" style="gap: 0.75rem;">
+            <input type="search" class="form-control form-control-sm" id="fh_filter"
+                   placeholder="Filter hostnames" aria-label="Filter hostnames" style="max-width: 20rem;">
+            {% if can_delete %}
+            <label class="toggle-chip">
+                <input type="checkbox" id="fh_all"><span>Tick all shown</span>
+            </label>
+            {% endif %}
+            <button type="button" class="btn btn-outline-secondary btn-sm attr-csv ml-auto"
+                    data-rows=".fh-row" data-file="filtered_hosts_{{ module|replace(' ', '_')|replace(':', '') }}.csv">
+                <i class="fa fa-download"></i> Export CSV</button>
+        </div>
+        <div class="table-scroll" style="max-height: 600px; overflow-y: auto;">
+            <table class="table table-sm mb-0">
+                <thead><tr>{% if can_delete %}<th></th>{% endif %}<th>Hostname</th><th>Source account</th><th>Type</th></tr></thead>
+                <tbody>
+                    {% for host, attributes in result.hosts %}
+                    <tr class="fh-row" data-name="{{ host.hostname|lower }}"
+                        data-attributes="{{ attributes|tojson|forceescape }}">
+                        {% if can_delete %}<td><input type="checkbox" class="fh-host" name="hostname"
+                                   value="{{ host.hostname }}" aria-label="{{ host.hostname }}"></td>{% endif %}
+                        <td><a href="#" class="attr-open" title="Show the attributes the filter saw">{{ host.hostname }}</a></td>
+                        <td class="text-muted">{{ host.source_account_name or '' }}</td>
+                        <td class="text-muted">{{ host.object_type or '' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if can_delete %}
+        <button type="submit" class="btn btn-danger mt-2">
+            <i class="fa fa-trash"></i> Delete <span id="fh_count">0</span> host(s)</button>
+        <small class="text-muted ml-2">They go to the Archive and can be restored there.</small>
+        {% endif %}
+        </form>
+        {% include 'admin/_attribute_panel.html' %}
+        <script>
+            (function () {
+                var all = document.getElementById('fh_all');
+                if (!all) { return; }
+                function count() {
+                    document.getElementById('fh_count').textContent =
+                        document.querySelectorAll('.fh-host:checked').length;
+                }
+                all.addEventListener('change', function () {
+                    document.querySelectorAll('.fh-row').forEach(function (row) {
+                        if (row.style.display !== 'none') {
+                            row.querySelector('.fh-host').checked = all.checked;
+                        }
+                    });
+                    count();
+                });
+                document.querySelectorAll('.fh-host').forEach(function (box) {
+                    box.addEventListener('change', count);
+                });
+            }());
+        </script>
+        <script>
+            document.getElementById('fh_filter').addEventListener('input', function (event) {
+                var text = event.target.value.toLowerCase();
+                document.querySelectorAll('.fh-row').forEach(function (row) {
+                    row.style.display = row.dataset.name.indexOf(text) === -1 ? 'none' : '';
+                });
+            });
+        </script>
+        {% endif %}
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
