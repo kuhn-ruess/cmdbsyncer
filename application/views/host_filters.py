@@ -57,6 +57,23 @@ class FilterAccountRegex(BaseMongoEngineFilter):
         return "contains"
 
 
+class FilterAccountNot(BaseMongoEngineFilter):
+    """
+    Leave out the hosts of an account: the companion of
+    FilterAccountRegex, once per account to hide several. Hosts without
+    an account stay.
+    """
+
+    def apply(self, query, value):
+        value = (value or '').strip()
+        if not value:
+            return query
+        return query.filter(source_account_name__not__icontains=value)
+
+    def operation(self):
+        return "not contains"
+
+
 class FilterHostnameRegex(BaseMongoEngineFilter):
     """
     Filter Value with Regex
