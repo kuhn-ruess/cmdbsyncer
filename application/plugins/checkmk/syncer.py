@@ -111,6 +111,21 @@ def is_unreadable_folder_error(exc):
 
 
 # pylint: disable=too-many-instance-attributes,too-many-public-methods
+def export_labels(label_prefix, attributes):
+    """
+    The labels the export gives a host: its filtered attributes with the
+    label prefix, and the cmdbsyncer/ attributes. The cmdb_syncer label
+    with the account comes on top.
+    """
+    labels = {f"{label_prefix}{k}": str(v).replace(':', '-')
+              for k, v in attributes['filtered'].items()}
+    labels.update({x: y for x, y in attributes['all'].items()
+                   if x.startswith('cmdbsyncer/')})
+    if app.config['CMK_LOWERCASE_LABEL_VALUES']:
+        labels = {k: v.lower() for k, v in labels.items()}
+    return labels
+
+
 class SyncCMK2(CMK2):
     """
     Synchronization class for CheckMK version 2.x installations.
@@ -931,7 +946,8 @@ class SyncCMK2(CMK2):
         return folder
 
 
-    def handle_attributes(self, next_actions, attributes):
+    @staticmethod
+    def handle_attributes(next_actions, attributes):
         """
         Process host attributes and determine which to add or remove.
 
@@ -1276,12 +1292,7 @@ class SyncCMK2(CMK2):
                 label_prefix = ""
                 if self.label_prefix:
                     label_prefix = self.label_prefix
-                labels = {f"{label_prefix}{k}":str(v).replace(':','-') \
-                        for k,v in attributes['filtered'].items()}
-                labels.update({x:y for x,y in attributes['all'].items()
-                               if x.startswith('cmdbsyncer/')})
-                if app.config['CMK_LOWERCASE_LABEL_VALUES']:
-                    labels = {k:v.lower() for k, v in labels.items()}
+                labels = export_labels(label_prefix, attributes)
 
                 self.only_update_prefixed_labels = next_actions.get('only_update_prefixed_labels')
                 self.dont_update_prefixed_labels = next_actions.get('dont_update_prefixed_labels')

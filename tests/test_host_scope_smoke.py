@@ -124,6 +124,7 @@ eq(Host.objects(hostname='stolen').first(), None, 'copy of a foreign host')
 for url, name in (
         (f'/admin/host/timeline?obj_id={host_id}', 'foreign-host-name'),
         (f'/admin/host/inventory_tree?obj_id={host_id}', 'foreign-host-name'),
+        (f'/admin/host/flow?obj_id={host_id}', 'foreign-host-name'),
         (f'/admin/host/relations_graph?obj_id={host_id}', 'foreign-host-name'),
         (f'/admin/host/relations_graph_data?obj_id={host_id}', 'foreign-host-name'),
         (f'/admin/host/debug?obj_id={host_id}', 'foreign-host-name'),

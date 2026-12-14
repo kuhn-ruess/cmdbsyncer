@@ -2,7 +2,7 @@
    Graph / Timeline / Inventory Tree / Debug). Pass:
      * host    — Host document
      * active  — one of 'overview', 'edit', 'relations', 'timeline',
-                 'inventory_tree', 'debug'
+                 'flow', 'inventory_tree', 'debug'
      * cmdb_mode — bool; when False the Relations Graph tab is hidden
 #}
 {% set _id = host.id %}
@@ -81,6 +81,11 @@
             </a>
         </li>
         {% endif %}
+        <li class="{{ 'active' if active == 'flow' else '' }}">
+            <a href="{{ url_for('host.flow', obj_id=_id) }}">
+                <i class="fa fa-random"></i> Flow
+            </a>
+        </li>
         <li class="{{ 'active' if active == 'inventory_tree' else '' }}">
             <a href="{{ url_for('host.inventory_tree', obj_id=_id) }}">
                 <i class="fa fa-tree"></i> Inventory Tree

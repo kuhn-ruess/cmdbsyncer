@@ -29,6 +29,7 @@ docu_links = {
     'data_quality_checks': 'https://docs.cmdbsyncer.de/basics/data_quality_checks/',
     'data_cleanup': 'https://docs.cmdbsyncer.de/basics/data_cleanup/',
     'filtered_hosts': 'https://docs.cmdbsyncer.de/basics/filtered_hosts/',
+    'host_flow': 'https://docs.cmdbsyncer.de/basics/host_flow/',
     'assets': 'https://docs.cmdbsyncer.de/enterprise/assets/',
     'custom_attributes_to_templates':
         'https://docs.cmdbsyncer.de/cmdb/#templates-from-custom-attributes',

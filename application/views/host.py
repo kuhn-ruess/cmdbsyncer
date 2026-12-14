@@ -44,6 +44,7 @@ from application.plugins.jira_cloud import get_jira_cloud_debug_data as jira_clo
 from application import app, logger
 from application.views.host_inventory_grid import _render_inventory_grid
 from application.models.account import Account
+from application.docu_links import docu_links
 from application.helpers.get_account import mask_account_secrets
 from application.helpers.shadow_data import shadow_view, shadow_diff
 from application.helpers.sates import add_changes
@@ -475,58 +476,7 @@ def render_debug_page(view, object_label='Host'):  # pylint: disable=too-many-lo
             p.name for p in AnsibleProject.objects().order_by('sort_field', 'name')
         ]
 
-    # Map each rule-group key (as set by the mode-specific debug
-    # function) to the Flask-Admin model endpoint. Flask-Admin's
-    # default endpoint is `model.__name__.lower()` since none of our
-    # add_view() calls override it. Shared across all modes first,
-    # then the per-mode specifics win.
-    bp = app.config['BASE_PREFIX']
-    base_urls = {'CustomAttributes': f"{bp}admin/customattributerule/edit/?id="}
-    per_mode = {
-        'checkmk_host': {
-            'filter':      'checkmkfilterrule',
-            'rewrite':     'checkmkrewriteattributerule',
-            'actions':     'checkmkrule',
-            'Setup Rules': 'checkmkrulemngmt',
-            'Service Label Rules': 'checkmkservicelabelrule',
-        },
-        'netbox_device': {
-            'rewrite':            'netboxrewriteattributerule',
-            'actions':            'netboxcustomattributes',
-            'VM Attributes':      'netboxvirtualmachineattributes',
-            'Cluster Attributes': 'netboxclusterattributes',
-        },
-        'netbox_object': {
-            'rewrite':            'netboxrewriteattributerule',
-            'IP Addresses':       'netboxipamipaddressattributes',
-            'Prefixes':           'netboxipamprefixattributes',
-            'Interfaces':         'netboxdciminterfaceattributes',
-            'Virtual Interfaces': 'netboxvirtualizationinterfaceattributes',
-            'Contacts':           'netboxcontactattributes',
-            'Dataflow':           'netboxdataflowattributes',
-        },
-        'ansible_host': {
-            'filter':  'ansiblefilterrule',
-            'rewrite': 'ansiblerewriteattributesrule',
-            'actions': 'ansiblecustomvariablesrule',
-        },
-        'idoit_host': {
-            'rewrite': 'idoitrewriteattributerule',
-            'actions': 'idoitcustomattributes',
-        },
-        'vmware_host': {
-            'rewrite': 'vmwarerewriteattributes',
-            'actions': 'vmwarecustomattributes',
-        },
-        'jira_cloud_host': {
-            'filter':  'jiracloudfilterrule',
-            'rewrite': 'jiracloudrewriteattributerule',
-            'actions': 'jiraexportrule',
-        },
-    }.get(mode, {})
-    for group, endpoint in per_mode.items():
-        base_urls[group] = f"{bp}admin/{endpoint}/edit/?id="
-
+    base_urls = _rule_base_urls(mode)
     new_rules = _link_rules(output_rules, base_urls)
     folder_options = _folder_options(mode, output)
     compare = _compare_context(live, output, new_rules, base_urls, mode)
@@ -593,6 +543,66 @@ def _rule_preview(hostname, preview_rule_id, rule_groups, shadow):
     if preview:
         preview['match'] = _find_rule_match(rule_groups, raw_id)
     return preview, error
+
+
+def _rule_base_urls(mode):
+    """
+    The start of the edit link of a rule, per rule group of the debug
+    run of ``mode``, the id goes behind it.
+
+    Map each rule-group key (as set by the mode-specific debug
+    function) to the Flask-Admin model endpoint. Flask-Admin's
+    default endpoint is `model.__name__.lower()` since none of our
+    add_view() calls override it. Shared across all modes first,
+    then the per-mode specifics win.
+    """
+    bp = app.config['BASE_PREFIX']
+    base_urls = {'CustomAttributes': f"{bp}admin/customattributerule/edit/?id="}
+    per_mode = {
+        'checkmk_host': {
+            'filter':      'checkmkfilterrule',
+            'rewrite':     'checkmkrewriteattributerule',
+            'actions':     'checkmkrule',
+            'Setup Rules': 'checkmkrulemngmt',
+            'Service Label Rules': 'checkmkservicelabelrule',
+        },
+        'netbox_device': {
+            'rewrite':            'netboxrewriteattributerule',
+            'actions':            'netboxcustomattributes',
+            'VM Attributes':      'netboxvirtualmachineattributes',
+            'Cluster Attributes': 'netboxclusterattributes',
+        },
+        'netbox_object': {
+            'rewrite':            'netboxrewriteattributerule',
+            'IP Addresses':       'netboxipamipaddressattributes',
+            'Prefixes':           'netboxipamprefixattributes',
+            'Interfaces':         'netboxdciminterfaceattributes',
+            'Virtual Interfaces': 'netboxvirtualizationinterfaceattributes',
+            'Contacts':           'netboxcontactattributes',
+            'Dataflow':           'netboxdataflowattributes',
+        },
+        'ansible_host': {
+            'filter':  'ansiblefilterrule',
+            'rewrite': 'ansiblerewriteattributesrule',
+            'actions': 'ansiblecustomvariablesrule',
+        },
+        'idoit_host': {
+            'rewrite': 'idoitrewriteattributerule',
+            'actions': 'idoitcustomattributes',
+        },
+        'vmware_host': {
+            'rewrite': 'vmwarerewriteattributes',
+            'actions': 'vmwarecustomattributes',
+        },
+        'jira_cloud_host': {
+            'filter':  'jiracloudfilterrule',
+            'rewrite': 'jiracloudrewriteattributerule',
+            'actions': 'jiraexportrule',
+        },
+    }.get(mode, {})
+    for group, endpoint in per_mode.items():
+        base_urls[group] = f"{bp}admin/{endpoint}/edit/?id="
+    return base_urls
 
 
 def _link_rules(output_rules, base_urls):
@@ -1935,9 +1945,9 @@ class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-met
         LinkRowAction("fa fa-history", app.config['BASE_PREFIX'] + \
                     "admin/host/timeline?obj_id={row_id}",
                     title="Show change timeline"),
-        LinkRowAction("fa fa-sitemap", app.config['BASE_PREFIX'] + \
-                    "admin/host/relations_graph?obj_id={row_id}",
-                    title="Relations graph"),
+        LinkRowAction("fa fa-random", app.config['BASE_PREFIX'] + \
+                    "admin/host/flow?obj_id={row_id}",
+                    title="Flow: origin and the rules on the way to the export"),
         LinkRowAction("fa fa-copy", app.config['BASE_PREFIX'] + \
                     "admin/host/copy_as_new_form?source_id={row_id}",
                     title="Copy as new"),
@@ -2389,6 +2399,39 @@ Impact Chain.
             cmdb_mode=app.config.get('CMDB_MODE', False),
         )
 
+    @expose('/flow')
+    def flow(self):
+        """
+        The Flow of a host: where it comes from and, for the picked
+        module, the rules that change something on its way and what.
+        """
+        # pylint: disable-next=import-outside-toplevel
+        from application.views.host_flow import FLOW_MODES, host_origin, module_flow
+        host = _host_in_user_scope(request.args.get('obj_id', '').strip())
+        if not host:
+            flash('Host not found.', 'error')
+            return redirect(url_for('.index_view'))
+        modes = [(mode, label) for mode, label in FLOW_MODES
+                 if current_user.has_right(DEBUG_MODE_ROLES[mode])]
+        mode = request.args.get('mode') or (modes[0][0] if modes else '')
+        if mode not in dict(modes):
+            mode = ''
+        ansible_projects, ansible_project = [], ''
+        if mode == 'ansible_host':
+            ansible_projects = [p.name for p in
+                                AnsibleProject.objects().order_by('sort_field', 'name')]
+            ansible_project = request.args.get('ansible_project', '').strip()
+        return self.render(
+            'admin/host_flow.html',
+            host=host,
+            origin=host_origin(host),
+            modes=modes, mode=mode,
+            ansible_projects=ansible_projects, ansible_project=ansible_project,
+            flow=module_flow(host.hostname, mode, ansible_project or None) if mode else None,
+            docu_link=docu_links['host_flow'],
+            cmdb_mode=app.config.get('CMDB_MODE', False),
+        )
+
     @expose('/inventory_tree')
     def inventory_tree(self):
         """
@@ -2587,12 +2630,10 @@ Impact Chain.
                 c for c in self.column_details_list if c != 'cmdb_templates'
             ]
             # The copy-row icon only makes sense when the user is
-            # expected to create hosts by hand. The relations-graph
-            # icon is CMDB-only too — drop both.
+            # expected to create hosts by hand.
             self.column_extra_row_actions = [
                 a for a in (self.column_extra_row_actions or [])
                 if 'copy_as_new_form' not in getattr(a, 'url', '')
-                and 'relations_graph' not in getattr(a, 'url', '')
             ]
             self.column_formatters = dict(self.column_formatters)
             self.column_formatters_detail = dict(self.column_formatters_detail)
