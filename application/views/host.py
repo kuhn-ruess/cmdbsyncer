@@ -3326,17 +3326,19 @@ Impact Chain.
         Process the template assignment
         """
         host_ids = request.form.get('host_ids', '').split(',')
-        template_id = request.form.get('template_id')
+        template_ids = [x for x in request.form.getlist('template_id') if x]
 
         return_to = _safe_return_to(request.form.get('return_to'))
-        if not template_id:
+        if not template_ids:
             flash('Please select a template', 'error')
             return redirect(return_to)
 
         try:
-            # Get the template
-            template = _template_field_queryset().filter(id=template_id).first()
-            if not template:
+            # The ticked templates, in the order of the list
+            found = {str(tpl.id): tpl for tpl in
+                     _template_field_queryset().filter(id__in=template_ids)}
+            templates = [found[x] for x in template_ids if x in found]
+            if not templates:
                 flash('Template not found', 'error')
                 return redirect(return_to)
 
@@ -3348,10 +3350,12 @@ Impact Chain.
             updated_count = 0
             actor_email = getattr(current_user, 'email', None)
             for host in hosts:
-                # Append template if not already in the list
-                existing_ids = [t.id for t in host.cmdb_templates]
-                if template.id not in existing_ids:
-                    host.cmdb_templates.append(template)
+                # Append the templates the host does not have yet
+                existing_ids = {t.id for t in host.cmdb_templates}
+                for template in templates:
+                    if template.id not in existing_ids:
+                        host.cmdb_templates.append(template)
+                        existing_ids.add(template.id)
 
                 # The attributes depend on the templates. The host stays with
                 # its source: an import has to keep updating it.
@@ -3395,7 +3399,8 @@ Impact Chain.
                 host.save()
                 updated_count += 1
 
-            flash(f'Template applied to {updated_count} hosts', 'success')
+            names = ', '.join(tpl.hostname for tpl in templates)
+            flash(f'{names} applied to {updated_count} hosts', 'success')
 
         except Exception as e:  # pylint: disable=broad-exception-caught
             flash(f'Error applying template: {str(e)}', 'error')
@@ -3405,27 +3410,30 @@ Impact Chain.
     @expose('/process_template_removal', methods=['POST'])
     def process_template_removal(self):
         """
-        Take the picked template off every selected host. The other
-        templates of a host stay; a host without it is left alone.
+        Take the ticked templates off every selected host. The other
+        templates of a host stay; a host without them is left alone.
         """
         host_ids = [x for x in request.form.get('host_ids', '').split(',') if x.strip()]
-        template_id = request.form.get('template_id')
+        template_ids = [x for x in request.form.getlist('template_id') if x]
         return_to = _safe_return_to(request.form.get('return_to'))
 
-        template = _template_field_queryset().filter(id=template_id).first() \
-            if template_id else None
-        if not template:
+        templates = list(_template_field_queryset().filter(id__in=template_ids)) \
+            if template_ids else []
+        if not templates:
             flash('Please select a template', 'error')
             return redirect(return_to)
 
         # Template values are merged into the cached export attributes,
         # so the cache has to go together with the assignment.
-        updated = _scope_hosts_to_user(
-            Host.objects(id__in=host_ids, cmdb_templates=template.id)
-        ).update(pull__cmdb_templates=template.id, set__cache={},
-                 __raw__=log_push(f"Templates: -{template.hostname}{_by_user()}"))
-        flash(f"Removed template '{template.hostname}' from {updated} host(s)",
-              'success')
+        changed = set()
+        for template in sorted(templates, key=lambda tpl: tpl.hostname):
+            hosts = _scope_hosts_to_user(
+                Host.objects(id__in=host_ids, cmdb_templates=template.id))
+            changed.update(hosts.scalar('id'))
+            hosts.update(pull__cmdb_templates=template.id, set__cache={},
+                         __raw__=log_push(f"Templates: -{template.hostname}{_by_user()}"))
+        names = ', '.join(sorted(tpl.hostname for tpl in templates))
+        flash(f"Removed {names} from {len(changed)} host(s)", 'success')
         return redirect(return_to)
 
     def get_template_list(self):

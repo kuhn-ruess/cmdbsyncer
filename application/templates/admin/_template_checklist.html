@@ -1,0 +1,40 @@
+{# Checkboxes for several CMDB templates, with a name filter. Needs
+   `checklist_templates` and `checklist_id` (unique on the page). A ticked
+   template stays visible while filtering. #}
+<input type="search" class="form-control form-control-sm mb-2" id="{{ checklist_id }}_filter"
+       placeholder="Filter templates" aria-label="Filter templates">
+<div id="{{ checklist_id }}" class="template-checklist"
+     style="max-height: 16rem; overflow-y: auto; border: 1px solid var(--surface-border, #dee2e6);
+            border-radius: 6px; padding: 0.35rem 0.6rem;">
+  {% for template in checklist_templates %}
+  <div class="form-check" data-name="{{ template.hostname | lower }}">
+    <input class="form-check-input" type="checkbox" name="template_id" value="{{ template.id }}"
+           id="{{ checklist_id }}_{{ loop.index }}">
+    <label class="form-check-label" for="{{ checklist_id }}_{{ loop.index }}">{{ template.hostname }}</label>
+  </div>
+  {% else %}
+  <span class="text-muted">No templates</span>
+  {% endfor %}
+</div>
+<script>
+  (function () {
+    var list = document.getElementById('{{ checklist_id }}');
+    var filter = document.getElementById('{{ checklist_id }}_filter');
+    filter.addEventListener('input', function () {
+      var text = filter.value.trim().toLowerCase();
+      list.querySelectorAll('.form-check').forEach(function (row) {
+        row.hidden = text !== '' && !row.querySelector('input').checked
+          && row.dataset.name.indexOf(text) === -1;
+      });
+    });
+    // At least one template: the submit stays blocked until one is ticked
+    list.closest('form').addEventListener('submit', function (event) {
+      if (!list.querySelector('input:checked')) {
+        event.preventDefault();
+        filter.setCustomValidity('Tick at least one template');
+        filter.reportValidity();
+      }
+    });
+    list.addEventListener('change', function () { filter.setCustomValidity(''); });
+  }());
+</script>

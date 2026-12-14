@@ -124,7 +124,7 @@
         <input type="hidden" name="return_to" value="{{ request.script_root }}{{ request.full_path }}">
 
         <div class="modal-header">
-          <h5 class="modal-title" id="setTemplateModalLabel">Set CMDB Template</h5>
+          <h5 class="modal-title" id="setTemplateModalLabel">Set CMDB Templates</h5>
           <button type="button" class="close" data-dismiss="modal" aria-label="Close">
             <span aria-hidden="true">&times;</span>
           </button>
@@ -135,19 +135,16 @@
             <span id="setTemplateHostCount">0</span> host(s) will be assigned.
           </p>
           <div class="form-group mb-0">
-            <label for="setTemplateId">Select template</label>
-            <select class="form-control" id="setTemplateId" name="template_id" required>
-              <option value="">Choose a template…</option>
-              {% for template in set_template_choices or [] %}
-                <option value="{{ template.id }}">{{ template.hostname }}</option>
-              {% endfor %}
-            </select>
+            <label>Templates, appended in this order to the ones a host has</label>
+            {% with checklist_templates=set_template_choices or [], checklist_id='setTemplateList' %}
+            {% include 'admin/_template_checklist.html' %}
+            {% endwith %}
           </div>
         </div>
 
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>
-          <button type="submit" class="btn btn-primary">Apply Template</button>
+          <button type="submit" class="btn btn-primary">Apply Templates</button>
         </div>
       </form>
     </div>
@@ -164,7 +161,7 @@
         <input type="hidden" name="return_to" value="{{ request.script_root }}{{ request.full_path }}">
 
         <div class="modal-header">
-          <h5 class="modal-title" id="removeTemplateModalLabel">Remove CMDB Template</h5>
+          <h5 class="modal-title" id="removeTemplateModalLabel">Remove CMDB Templates</h5>
           <button type="button" class="close" data-dismiss="modal" aria-label="Close">
             <span aria-hidden="true">&times;</span>
           </button>
@@ -172,23 +169,19 @@
 
         <div class="modal-body">
           <p class="text-muted" style="font-size: 0.9rem;">
-            The template is taken off <span id="removeTemplateHostCount">0</span>
+            The ticked templates are taken off <span id="removeTemplateHostCount">0</span>
             selected host(s). Their other templates stay.
           </p>
           <div class="form-group mb-0">
-            <label for="removeTemplateId">Select template</label>
-            <select class="form-control" id="removeTemplateId" name="template_id" required>
-              <option value="">Choose a template…</option>
-              {% for template in import_template_choices or [] %}
-                <option value="{{ template.id }}">{{ template.hostname }}</option>
-              {% endfor %}
-            </select>
+            {% with checklist_templates=import_template_choices or [], checklist_id='removeTemplateList' %}
+            {% include 'admin/_template_checklist.html' %}
+            {% endwith %}
           </div>
         </div>
 
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>
-          <button type="submit" class="btn btn-danger">Remove Template</button>
+          <button type="submit" class="btn btn-danger">Remove Templates</button>
         </div>
       </form>
     </div>
