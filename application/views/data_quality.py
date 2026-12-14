@@ -19,7 +19,6 @@ import re
 from flask import Response, request, url_for, flash, redirect, abort
 from flask_admin import BaseView, expose
 from flask_login import current_user
-from mongoengine import Q
 
 from application import app
 from application.docu_links import docu_links
@@ -42,7 +41,9 @@ def _host_filter_indices():
         # BaseMongoEngineFilter.name carries the filter caption.
         caption = getattr(flt, 'name', None)
         if caption:
-            by_name[caption] = idx
+            # Several filters share a caption (Account "contains" and
+            # "not contains"): the first one is the plain one
+            by_name.setdefault(caption, idx)
     return by_name
 
 
@@ -528,40 +529,6 @@ def _filtered_hosts(module):
     return hosts[:_FILTERED_LIMIT], len(hosts), query.count()
 
 
-_UNTEMPLATED_LIMIT = 1000
-
-
-def _untemplated_hosts(hidden_accounts=()):
-    """
-    The live hosts and objects without any template the user may see,
-    sorted by name, at most _UNTEMPLATED_LIMIT, leaving out the hosts of
-    ``hidden_accounts`` ('' = hosts without an account). Each comes as
-    (host, attributes), its labels and inventory as (name, text) pairs.
-    Returns (hosts, total, accounts), accounts being the (name, count) of
-    every source account among them before the hiding.
-    """
-    # pylint: disable-next=import-outside-toplevel
-    from application.views.host import _scope_hosts_to_user
-    query = _scope_hosts_to_user(Host.objects(
-        Q(cmdb_templates__size=0) | Q(cmdb_templates__exists=False),
-        object_type__ne='template', deleted_at__exists=False,
-    )).only('hostname', 'source_account_name', 'object_type', 'labels', 'inventory')
-    accounts = Counter()
-    for row in query.aggregate([{'$group': {'_id': '$source_account_name',
-                                            'count': {'$sum': 1}}}]):
-        accounts[row['_id'] or ''] += row['count']
-    if hidden_accounts:
-        hidden = list(hidden_accounts)
-        if '' in hidden:
-            # $nin with null also drops the hosts where the field is missing
-            hidden.append(None)
-        query = query.filter(source_account_name__nin=hidden)
-    # Labels and inventory, the inventory wins as in the exports
-    hosts = [(host, attribute_pairs({**(host.labels or {}), **(host.inventory or {})}))
-             for host in query.order_by('hostname').limit(_UNTEMPLATED_LIMIT)]
-    return hosts, query.count(), sorted(accounts.items())
-
-
 def _csv_response(filename, header, rows):
     """Build a streamed CSV response so operators can hand off findings."""
     buf = io.StringIO()
@@ -807,8 +774,6 @@ class DataQualityView(BaseView):
         if form['mode'] not in _TEMPLATE_MODES:
             form['mode'] = 'assign'
         result = None
-        if request.method == 'POST' and request.form.get('untemplated'):
-            return self._assign_untemplated(templates)
         if request.method == 'POST':
             names, plan = _templates_per_host(form, templates)
             if names and not any(plan.values()) and pasted_table(form['hostnames']):
@@ -830,10 +795,6 @@ class DataQualityView(BaseView):
 
     def _render_host_templates(self, templates, form, result):
         """The Templates page of Data Quality."""
-        hidden_accounts = request.args.getlist('hide_account')
-        untemplated, untemplated_total, untemplated_accounts = (
-            _untemplated_hosts(hidden_accounts) if request.args.get('untemplated')
-            else (None, 0, []))
         # Pasted CSV offers templates by column value, as the host import
         table = pasted_table(form['hostnames'])
         columns = [col for col in table[0] if col != table[2]] if table else []
@@ -841,32 +802,7 @@ class DataQualityView(BaseView):
                       for col in columns}
         return self.render('admin/data_quality_host_templates.html',
                            templates=templates, form=form, result=result,
-                           columns=columns, all_values=all_values,
-                           untemplated=untemplated, untemplated_total=untemplated_total,
-                           untemplated_accounts=untemplated_accounts,
-                           hidden_accounts=hidden_accounts,
-                           untemplated_limit=_UNTEMPLATED_LIMIT)
-
-    @staticmethod
-    def _assign_untemplated(templates):
-        """Give the ticked templates to the ticked hosts without templates."""
-        target = url_for('.host_templates', untemplated=1,
-                         hide_account=request.form.getlist('hide_account'))
-        if not current_user.has_right('host'):
-            flash('You need the Hosts right to change templates.', 'error')
-            return redirect(target)
-        names = request.form.getlist('hostname')
-        chosen = [tpl for tpl in templates
-                  if str(tpl.id) in set(request.form.getlist('template_id'))]
-        if not names or not chosen:
-            flash('Tick hosts and at least one template.', 'error')
-            return redirect(target)
-        changed = set()
-        for template in chosen:
-            changed.update(_change_templates('assign', template, names, True)['changed'])
-        flash(f"Assigned {', '.join(tpl.hostname for tpl in chosen)} to "
-              f"{len(changed)} host(s)", 'success')
-        return redirect(target)
+                           columns=columns, all_values=all_values)
 
     @staticmethod
     def _export(section, data):

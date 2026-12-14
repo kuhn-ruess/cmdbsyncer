@@ -77,6 +77,7 @@ from application.views.host_filters import (
     FilterShadowData,
     FilterCmdbTemplate,
     FilterHasCmdbTemplate,
+    FilterAccountNot,
     FilterLabelKeyAndValue,
     FilterInventoryKeyAndValue,
     FilterCheckmkAttributeKeyAndValue,
@@ -2033,11 +2034,11 @@ class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-met
            Host,
            'CMK Site Pool'
        ),
-       # Same group name as FilterCmdbTemplate, so both operations
-       # ("contains" / "is") show up under one "CMDB Template" entry.
+       # An entry of its own: under the name of FilterCmdbTemplate it
+       # was only an operation of that entry, and nobody found it
        FilterHasCmdbTemplate(
            Host,
-           'CMDB Template',
+           'Has CMDB Template',
            options=(('yes', 'Assigned'), ('no', 'Not assigned')),
        ),
        FilterCheckmkAttributeKeyAndValue(
@@ -2048,6 +2049,12 @@ class HostModelView(_SoftDeleteHostMixin,  # pylint: disable=too-many-public-met
            Host,
            'Shadow Source Data',
            options=(('yes', 'Present'), ('no', 'Absent')),
+       ),
+       # Same name as FilterAccountRegex: "not contains" is an operation
+       # of the Account entry. Appended, see FilterSitePool.
+       FilterAccountNot(
+           Host,
+           'Account',
        ),
     )
 

@@ -64,26 +64,21 @@ eq(names('srv02'), ['tpl_a'], 'srv02 after assign')
 eq(names('srv03'), ['tpl_a'], 'srv03 after assign')
 eq(names('srv04'), ['tpl_b'], 'archived srv04 after assign')
 
-# Hosts without templates: listed, and the ticked ones get every ticked template
+# Hosts without templates: found in the host list, where Account
+# "not contains" leaves an account out
 make('srv05')
 make('srv06')
-page = check(url + '?untemplated=1', 200).get_data(as_text=True)
-eq(('value="srv05"' in page, 'value="srv01"' in page), (True, False),
-   'only hosts without templates listed')
-check(url, 302, method='post', data={
-    'csrf_token': csrf(url), 'untemplated': '1', 'hostname': ['srv05'],
-    'template_id': [str(tpl_a.id), str(tpl_b.id)]})
-eq((names('srv05'), names('srv06')), (['tpl_a', 'tpl_b'], []), 'templates for ticked hosts')
-
-# Hosts without templates: the hosts of hidden accounts are left out
 make('srv20').update(set__source_account_name='acc_a')
-make('srv21').update(set__source_account_name='acc_b', set__labels={'os': 'linux'})
-page = check(url + '?untemplated=1&hide_account=acc_a&hide_account=',
+make('srv21').update(set__source_account_name='acc_b')
+from application.views.host import HostModelView
+filters = HostModelView.column_filters
+has_template = [i for i, flt in enumerate(filters) if flt.name == 'Has CMDB Template'][0]
+not_account = [i for i, flt in enumerate(filters) if flt.operation() == 'not contains'][0]
+page = check(f'/admin/host/?flt0_{has_template}=no&flt1_{not_account}=acc_a',
              200).get_data(as_text=True)
-eq(('value="srv20"' in page, 'value="srv21"' in page, 'value="srv06"' in page),
-   (False, True, False), 'hosts of hidden accounts left out')
-eq('[&#34;os&#34;, &#34;linux&#34;]' in page.split('data-name="srv21"')[1].split('</tr>')[0],
-   True, 'the row of a host without templates carries its labels')
+eq([name for name in ('srv01', 'srv05', 'srv20', 'srv21')
+    if f'value="{Host.objects.get(hostname=name).id}"' in page],
+   ['srv05', 'srv21'], 'hosts without templates, without account acc_a')
 
 # Filtered Hosts: the hosts the Filter rules of a module leave out
 from application.modules.rule.models import FullCondition, FilterAction
