@@ -522,8 +522,35 @@
     {% block model_menu_bar_before_filters %}{% endblock %}
 
     {% if filters %}
+    {# Add Filter grouped under headings. Only the menu is ordered:
+       Flask-Admin stores an active filter by its position in
+       column_filters, which has to stay. The item text is the filter
+       name, filters.js looks the filter up by it. #}
+    {% set filter_sections = [
+        ('Host', ['Hostname', 'Account', 'Lifecycle State', 'Stale']),
+        ('Attributes', ['Label Key:Value', 'Inventory Key:Value',
+                        'Checkmk Attribute Key:Value', 'Shadow Source Data']),
+        ('Templates', ['CMDB Template', 'Has CMDB Template']),
+        ('Checkmk pools', ['CMK Folder Pool', 'CMK Site Pool']),
+    ] %}
+    {% set sorted_names = [] %}
+    {% for _title, names in filter_sections %}{% set _ = sorted_names.extend(names) %}{% endfor %}
     <li class="nav-item dropdown">
-        {{ model_layout.filter_options() }}
+        <a class="nav-link dropdown-toggle" data-toggle="dropdown" href="javascript:void(0)">{{ _gettext('Add Filter') }}</a>
+        <div class="dropdown-menu field-filters">
+            {% for name in filter_groups if name not in sorted_names %}
+            <a href="javascript:void(0)" class="dropdown-item filter" onclick="return false;">{{ name }}</a>
+            {% endfor %}
+            {% for title, names in filter_sections %}
+            {% set present = names | select('in', filter_groups) | list %}
+            {% if present %}
+            <h6 class="dropdown-header">{{ title }}</h6>
+            {% for name in present %}
+            <a href="javascript:void(0)" class="dropdown-item filter" onclick="return false;">{{ name }}</a>
+            {% endfor %}
+            {% endif %}
+            {% endfor %}
+        </div>
     </li>
     {% endif %}
 
