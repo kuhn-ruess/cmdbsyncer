@@ -44,15 +44,23 @@
         fieldFilter.addEventListener('input', applyFilter);
         if (allFields) { allFields.addEventListener('change', applyFilter); }
 
-        // The list moves aside, so all of it stays in view
+        // The panel starts below the navbar, and at the top once it
+        // scrolled away
+        var navbar = document.querySelector('.navbar');
+        function placePanel() {
+            panel.style.top = (navbar ? Math.max(0, navbar.getBoundingClientRect().bottom) : 0) + 'px';
+        }
+        window.addEventListener('scroll', placePanel, {passive: true});
+        window.addEventListener('resize', placePanel);
+
+        // The panel lies over the page, nothing on it moves
         function openPanel() {
+            placePanel();
             panel.style.display = 'flex';
-            document.body.style.paddingRight = panel.offsetWidth + 'px';
         }
 
         function closePanel() {
             panel.style.display = 'none';
-            document.body.style.paddingRight = '';
             if (activeRow) { activeRow.classList.remove('table-active'); }
             activeRow = null;
         }
