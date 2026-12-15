@@ -499,33 +499,46 @@ def filter_modules():
 _FILTERED_LIMIT = 1000
 
 
-def _filtered_hosts(module):
+def filtered_host_query():
+    """The live hosts and objects the user may see, for the filter check."""
+    # pylint: disable-next=import-outside-toplevel
+    from application.views.host import _scope_hosts_to_user
+    return _scope_hosts_to_user(Host.objects(
+        object_type__ne='template', deleted_at__exists=False)).exclude('cache')
+
+
+def iter_filtered_hosts(module, query):
     """
-    The live hosts and objects the user may see that the Filter rules of
-    ``module`` leave out of its export, sorted by name, at most
-    _FILTERED_LIMIT, each as (host, attributes): the attributes the
-    filter saw, after the rewrites of the module, as sorted (name, text)
-    pairs. Returns
-    (hosts, total, checked). Nothing is written to the hosts, and account
-    secrets in rule outcomes show as a placeholder.
+    Yield (host, attributes) for every host of ``query`` the Filter rules
+    of ``module`` leave out of its export, sorted by name. The attributes
+    are the ones the filter saw, after the rewrites of the module. Nothing
+    is written to the hosts, and account secrets in rule outcomes show as
+    a placeholder.
     """
     # pylint: disable=import-outside-toplevel
     from application.helpers.get_account import mask_account_secrets
     from application.modules.plugin import Plugin
-    from application.views.host import _scope_hosts_to_user
     rules = filter_modules()[module]()
     plugin = Plugin()
     plugin.rewrite = rules['rewrite']
-    query = _scope_hosts_to_user(Host.objects(
-        object_type__ne='template', deleted_at__exists=False)).exclude('cache')
-    hosts = []
     with mask_account_secrets():
         for host in query.order_by('hostname'):
             attributes = plugin.get_attributes(host, False)['all']
             outcomes = rules['filter'].get_outcomes(
                 host, attributes, persist_cache=False, use_cache=False)
             if outcomes.get('ignore_host'):
-                hosts.append((host, attribute_pairs(attributes)))
+                yield host, attributes
+
+
+def _filtered_hosts(module):
+    """
+    The hosts of :func:`iter_filtered_hosts`, at most _FILTERED_LIMIT,
+    each as (host, attributes as sorted (name, text) pairs). Returns
+    (hosts, total, checked).
+    """
+    query = filtered_host_query()
+    hosts = [(host, attribute_pairs(attributes))
+             for host, attributes in iter_filtered_hosts(module, query)]
     return hosts[:_FILTERED_LIMIT], len(hosts), query.count()
 
 

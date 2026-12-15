@@ -16,7 +16,9 @@ only pulled in by ``run_data_quality_check`` at call time.
 import csv
 import io
 import json
+import re
 import threading
+from collections import Counter
 from datetime import datetime
 
 from application.helpers.pasted_hostnames import split_pasted_hostnames
@@ -303,7 +305,7 @@ def visible_cmdb_hosts(names, template_scope=None):
         | Q(__raw__={'cmdb_templates.0': {'$exists': False}}))
 
 
-def _fetch_cmdb_hosts(names, template_scope=None):
+def _fetch_cmdb_hosts(names_wanted, template_scope=None):
     """
     Map every given name that exists as a syncer host to its CMDB template
     names. Archived templates are left out — they no longer contribute to an
@@ -314,24 +316,10 @@ def _fetch_cmdb_hosts(names, template_scope=None):
     unrestricted); everything it hides counts as "not in the CMDB" for the
     report (see :func:`visible_cmdb_hosts`).
     """
-    # pylint: disable=import-outside-toplevel
-    from application.models.host import Host
-    template_names = {
-        template.id: template.hostname
-        for template in Host.objects(object_type='template',
-                                     deleted_at__exists=False).only('hostname')
-    }
-    result = {}
-    hosts = visible_cmdb_hosts(names, template_scope) \
+    names = _template_name_map()
+    hosts = visible_cmdb_hosts(names_wanted, template_scope) \
         .only('hostname', 'cmdb_templates').no_dereference()
-    for host in hosts:
-        assigned = []
-        for reference in host.cmdb_templates or []:
-            name = template_names.get(getattr(reference, 'id', reference))
-            if name:
-                assigned.append(name)
-        result[host.hostname] = assigned
-    return result
+    return {host.hostname: _template_names(host, names) for host in hosts}
 
 
 def run_data_quality_check(account_name, hostnames, template_scope=None):
@@ -445,6 +433,183 @@ def find_hosts_not_in_syncer(account_name, only_syncer_label=False):
     result['label_keys'] = sorted({key for host in result['hosts']
                                    for key in host['labels']})
     return result
+
+
+# Inventory key of the attributes the Filtered Hosts page writes; an
+# import replaces the labels of its hosts, the inventory stays
+FILTERED_ATTRIBUTE_KEY = 'cmk_dq'
+
+
+def hostname_pattern(hostname):
+    """
+    Pure: the short name of a host with every run of digits as ``#``, the
+    tokens split at ``-``, ``_`` and ``.``. ``srv-ber-web01`` gives
+    ``['srv', 'ber', 'web#']``.
+    """
+    short = _short_name(hostname)
+    return [token for token in re.split(r'[-_.]', re.sub(r'\d+', '#', short))
+            if token]
+
+
+def _pattern_prefixes(tokens):
+    """
+    Pure: the keys a host is grouped under, longest first: the whole
+    pattern, then shorter prefixes down to two tokens. A name of one
+    token is its own key when it has three characters besides digits.
+    """
+    if len(tokens) == 1:
+        if len(tokens[0].replace('#', '')) >= 3:
+            yield True, tokens[0]
+        return
+    for length in range(len(tokens), 1, -1):
+        yield length == len(tokens), '-'.join(tokens[:length])
+
+
+def template_index(templated_hosts):
+    """
+    Pure: from (hostname, template names) pairs the count of every template
+    per hostname pattern and prefix of it, and the number of hosts there.
+    """
+    index = {}
+    for hostname, templates in templated_hosts:
+        for _full, key in _pattern_prefixes(hostname_pattern(hostname)):
+            entry = index.setdefault(key, {'hosts': 0, 'templates': Counter()})
+            entry['hosts'] += 1
+            entry['templates'].update(set(templates))
+    return index
+
+
+def suggest_template(hostname, index, allowed=None):
+    """
+    Pure: the template most hosts with a name like ``hostname`` carry, as
+    ``{'template', 'basis', 'hosts', 'of'}``, or None. The longest matching
+    prefix of the hostname pattern wins; ``allowed`` limits the templates
+    that may be suggested.
+    """
+    for full, key in _pattern_prefixes(hostname_pattern(hostname)):
+        entry = index.get(key)
+        if not entry:
+            continue
+        counts = [(count, name) for name, count in entry['templates'].items()
+                  if allowed is None or name in allowed]
+        if not counts:
+            continue
+        # Most hosts first, the name decides a tie
+        count, name = min(counts, key=lambda pair: (-pair[0], pair[1]))
+        return {'template': name, 'basis': key if full else f'{key}*',
+                'hosts': count, 'of': entry['hosts']}
+    return None
+
+
+def match_filtered_to_checkmk(filtered, cmk_hosts):
+    """
+    Pure: the filtered Syncer hosts that have a host of the same name in
+    Checkmk, case ignored. ``filtered`` holds (hostname, template names)
+    pairs, ``cmk_hosts`` maps each Checkmk name to its folder and labels.
+    """
+    by_lower = {name.lower(): name for name in cmk_hosts}
+    rows = []
+    for hostname, templates in filtered:
+        cmk_name = by_lower.get(hostname.lower())
+        if cmk_name is None:
+            continue
+        data = cmk_hosts[cmk_name]
+        rows.append({'name': hostname, 'cmk_name': cmk_name,
+                     'folder': data.get('folder') or '/',
+                     'labels': data.get('labels') or {},
+                     'templates': templates})
+    return rows
+
+
+def _fetch_checkmk_setup_hosts(cmk):
+    """Map every host in the setup of Checkmk to its folder and labels."""
+    data, _headers = cmk.request("domain-types/host_config/collections/all",
+                                 method="GET")
+    result = {}
+    for row in data.get('value', []) or []:
+        ext = row.get('extensions', {}) or {}
+        if name := row.get('id'):
+            result[name] = {
+                'folder': ext.get('folder') or '/',
+                'labels': (ext.get('attributes') or {}).get('labels') or {},
+            }
+    return result
+
+
+def _template_name_map():
+    """Template id -> name of every live template."""
+    # pylint: disable-next=import-outside-toplevel
+    from application.models.host import Host
+    return {template.id: template.hostname
+            for template in Host.objects(object_type='template',
+                                         deleted_at__exists=False).only('hostname')}
+
+
+def _template_names(host, names):
+    """The names of the live templates of ``host``, references not loaded."""
+    return [names[ref_id] for ref_id in
+            (getattr(reference, 'id', reference)
+             for reference in host.cmdb_templates or [])
+            if ref_id in names]
+
+
+def find_filtered_in_checkmk(account_name):
+    """
+    The Syncer hosts the Checkmk Filter rules leave out of the export that
+    Checkmk still has, with their Checkmk folder and labels, their
+    templates and a template suggested by similar hostnames. Only hosts
+    the current user may see, only templates they may assign.
+    """
+    # pylint: disable=import-outside-toplevel
+    from flask_login import current_user
+    from application.models.host import Host
+    from application.views.data_quality import filtered_host_query, iter_filtered_hosts
+    from .cmk2 import CMK2
+    cmk_hosts = _fetch_checkmk_setup_hosts(CMK2(account_name))
+    names = _template_name_map()
+    filtered = [(host.hostname, _template_names(host, names))
+                for host, _attributes in iter_filtered_hosts('Checkmk',
+                                                             filtered_host_query())]
+    rows = match_filtered_to_checkmk(filtered, cmk_hosts)
+    skip = {row['name'] for row in rows}
+    templated = Host.objects(object_type__ne='template', deleted_at__exists=False,
+                             __raw__={'cmdb_templates.0': {'$exists': True}}) \
+        .only('hostname', 'cmdb_templates').no_dereference()
+    index = template_index((host.hostname, _template_names(host, names))
+                           for host in templated if host.hostname not in skip)
+    allowed = set(cmdb_template_names(current_user.template_scope()))
+    for row in rows:
+        row['suggestion'] = suggest_template(row['name'], index, allowed)
+    return {'hosts': rows, 'total': len(cmk_hosts), 'filtered': len(filtered),
+            'attribute_key': FILTERED_ATTRIBUTE_KEY}
+
+
+def write_filtered_attribute(values, name):
+    """
+    Write the attribute ``name`` with the value given per host in
+    ``values`` (hostname -> value) to the inventory of those hosts, under
+    FILTERED_ATTRIBUTE_KEY, where an import does not replace it. An empty
+    value removes the attribute. Only hosts the current user may see.
+    Returns the number of hosts changed.
+    """
+    # pylint: disable=import-outside-toplevel
+    from application.helpers.mongo_keys import validate_mongo_key
+    from application.models.host import Host
+    from application.views.host import _scope_hosts_to_user
+    key = f'{FILTERED_ATTRIBUTE_KEY}__{name}'
+    validate_mongo_key(key, "inventory")
+    changed = 0
+    for host in _scope_hosts_to_user(Host.objects(
+            hostname__in=list(values), deleted_at__exists=False)):
+        value = values[host.hostname]
+        if value:
+            changed += host.set_inventory_attribute(key, value)
+        elif key in host.inventory:
+            del host.inventory[key]
+            host.cache = {}
+            host.save()
+            changed += 1
+    return changed
 
 
 def find_uppercase_hosts(account_name):
