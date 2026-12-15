@@ -3871,8 +3871,8 @@ class CheckmkDataQualityView(_DataQualityAccess, BaseView):
             scan=self.scan,
             report=report,
             templates=cmdb_template_names(self._template_scope())
-            if report or (extra or {}).get('not_in_syncer')
-            or (extra or {}).get('filtered_in_cmk') else [],
+            if report or any((extra or {}).get(key) for key in
+                             ('not_in_syncer', 'filtered_in_cmk', 'not_in_cmk')) else [],
             **(extra or {}))
 
     @staticmethod
@@ -4087,26 +4087,18 @@ class CheckmkNotInSyncerScanView(CheckmkUppercaseScanView):
                         '(label cmdb_syncer), which it no longer has'}}
 
 
-class CheckmkFilteredInCmkScanView(CheckmkUppercaseScanView):
+class _HostTableScanView(CheckmkUppercaseScanView):
     """
-    The hosts the Checkmk Filter rules leave out of the export that are
-    still in Checkmk: write their folder to an attribute, give them a
-    template.
+    A scan that lists Syncer hosts in a table: an attribute can be written
+    to the ticked hosts, and each can get the template picked in its row.
     """
-    scan = {'finder': 'find_filtered_in_checkmk', 'key': 'filtered_in_cmk',
-            'title': 'Filtered Hosts in Checkmk', 'icon': 'fa-filter',
-            'intro': 'Lists the hosts of the Syncer the Checkmk Filter rules '
-                     'leave out of the export that are still in Checkmk. Their '
-                     'Checkmk folder can be written to an attribute, and they can '
-                     'get a template; a template is suggested from hosts with '
-                     'similar names.'}
 
     @expose('/write_attribute', methods=['POST'])
     def write_attribute(self):
         """Write an attribute, by default the Checkmk folder, to the hosts."""
         # pylint: disable=import-outside-toplevel
         from application.helpers.syncer_jinja import render_jinja
-        from .data_quality import write_filtered_attribute, FILTERED_ATTRIBUTE_KEY
+        from .data_quality import write_dq_attribute, DQ_ATTRIBUTE_KEY
         hostnames = [h for h in request.form.getlist('hosts') if h.strip()]
         name = (request.form.get('attribute_name') or '').strip()
         value = request.form.get('attribute_value') or ''
@@ -4117,11 +4109,11 @@ class CheckmkFilteredInCmkScanView(CheckmkUppercaseScanView):
                                      folder=request.form.get(f'folder:{host}') or '/')
                   for host in hostnames}
         try:
-            changed = write_filtered_attribute(values, name)
+            changed = write_dq_attribute(values, name)
         except ValueError as error:
             flash(str(error), 'error')
             return redirect(self.get_url('.index'))
-        flash(f"Attribute {FILTERED_ATTRIBUTE_KEY}__{name} written to {changed} "
+        flash(f"Attribute {DQ_ATTRIBUTE_KEY}__{name} written to {changed} "
               f"host(s), {len(hostnames) - changed} unchanged.", 'success')
         return redirect(self.get_url('.index'))
 
@@ -4149,6 +4141,36 @@ class CheckmkFilteredInCmkScanView(CheckmkUppercaseScanView):
         flash(f"Template assigned to {assigned} host(s), {already} had it already.",
               'success')
         return redirect(self.get_url('.index'))
+
+
+class CheckmkFilteredInCmkScanView(_HostTableScanView):
+    """
+    The hosts the Checkmk Filter rules leave out of the export that are
+    still in Checkmk: write their folder to an attribute, give them a
+    template.
+    """
+    scan = {'finder': 'find_filtered_in_checkmk', 'key': 'filtered_in_cmk',
+            'title': 'Filtered Hosts in Checkmk', 'icon': 'fa-filter',
+            'intro': 'Lists the hosts of the Syncer the Checkmk Filter rules '
+                     'leave out of the export that are still in Checkmk. Their '
+                     'Checkmk folder can be written to an attribute, and they can '
+                     'get a template; a template is suggested from hosts with '
+                     'similar names.'}
+
+
+class CheckmkNotInCmkScanView(_HostTableScanView):
+    """
+    The Syncer hosts the Checkmk account has no host for: write an
+    attribute to them, give them a template.
+    """
+    scan = {'finder': 'find_hosts_not_in_checkmk', 'key': 'not_in_cmk',
+            'title': 'Hosts not in Checkmk', 'icon': 'fa-minus-square',
+            'intro': 'Lists the hosts of the Syncer the Checkmk account has no '
+                     'host for. An attribute can be written to them, and they can '
+                     'get a template; a template is suggested from hosts with '
+                     'similar names.',
+            'options': {'include_filtered':
+                        'Also hosts the Checkmk Filter rules leave out'}}
 
 
 class CheckmkFolderPermissionsCleanupView(BaseView):

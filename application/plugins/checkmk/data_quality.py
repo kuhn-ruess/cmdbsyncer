@@ -435,9 +435,9 @@ def find_hosts_not_in_syncer(account_name, only_syncer_label=False):
     return result
 
 
-# Inventory key of the attributes the Filtered Hosts page writes; an
+# Inventory key of the attributes the Data Quality pages write; an
 # import replaces the labels of its hosts, the inventory stays
-FILTERED_ATTRIBUTE_KEY = 'cmk_dq'
+DQ_ATTRIBUTE_KEY = 'cmk_dq'
 
 
 def hostname_pattern(hostname):
@@ -479,25 +479,30 @@ def template_index(templated_hosts):
     return index
 
 
-def suggest_template(hostname, index, allowed=None):
+def suggest_template(hostname, index, allowed=None, own=()):
     """
-    Pure: the template most hosts with a name like ``hostname`` carry, as
-    ``{'template', 'basis', 'hosts', 'of'}``, or None. The longest matching
-    prefix of the hostname pattern wins; ``allowed`` limits the templates
-    that may be suggested.
+    Pure: the template most other hosts with a name like ``hostname``
+    carry, as ``{'template', 'basis', 'hosts', 'of'}``, or None. The
+    longest matching prefix of the hostname pattern wins; ``allowed``
+    limits the templates that may be suggested. ``own`` are the templates
+    of the host itself when it is counted in ``index``: it does not
+    suggest to itself.
     """
+    own = set(own)
     for full, key in _pattern_prefixes(hostname_pattern(hostname)):
         entry = index.get(key)
-        if not entry:
+        if not entry or entry['hosts'] - bool(own) == 0:
             continue
-        counts = [(count, name) for name, count in entry['templates'].items()
+        counts = [(count - (name in own), name)
+                  for name, count in entry['templates'].items()
                   if allowed is None or name in allowed]
+        counts = [pair for pair in counts if pair[0]]
         if not counts:
             continue
         # Most hosts first, the name decides a tie
         count, name = min(counts, key=lambda pair: (-pair[0], pair[1]))
         return {'template': name, 'basis': key if full else f'{key}*',
-                'hosts': count, 'of': entry['hosts']}
+                'hosts': count, 'of': entry['hosts'] - bool(own)}
     return None
 
 
@@ -562,7 +567,6 @@ def find_filtered_in_checkmk(account_name):
     """
     # pylint: disable=import-outside-toplevel
     from flask_login import current_user
-    from application.models.host import Host
     from application.views.data_quality import filtered_host_query, iter_filtered_hosts
     from .cmk2 import CMK2
     cmk_hosts = _fetch_checkmk_setup_hosts(CMK2(account_name))
@@ -571,24 +575,71 @@ def find_filtered_in_checkmk(account_name):
                 for host, _attributes in iter_filtered_hosts('Checkmk',
                                                              filtered_host_query())]
     rows = match_filtered_to_checkmk(filtered, cmk_hosts)
-    skip = {row['name'] for row in rows}
+    _add_suggestions(rows, names, current_user.template_scope())
+    return {'hosts': rows, 'total': len(cmk_hosts), 'filtered': len(filtered),
+            'attribute_key': DQ_ATTRIBUTE_KEY}
+
+
+def _add_suggestions(rows, names, template_scope):
+    """
+    Give every row the template suggested by the other hosts with a
+    similar name.
+    """
+    # pylint: disable-next=import-outside-toplevel
+    from application.models.host import Host
     templated = Host.objects(object_type__ne='template', deleted_at__exists=False,
                              __raw__={'cmdb_templates.0': {'$exists': True}}) \
         .only('hostname', 'cmdb_templates').no_dereference()
     index = template_index((host.hostname, _template_names(host, names))
-                           for host in templated if host.hostname not in skip)
-    allowed = set(cmdb_template_names(current_user.template_scope()))
+                           for host in templated)
+    allowed = set(cmdb_template_names(template_scope))
     for row in rows:
-        row['suggestion'] = suggest_template(row['name'], index, allowed)
-    return {'hosts': rows, 'total': len(cmk_hosts), 'filtered': len(filtered),
-            'attribute_key': FILTERED_ATTRIBUTE_KEY}
+        row['suggestion'] = suggest_template(row['name'], index, allowed,
+                                             own=row['templates'])
 
 
-def write_filtered_attribute(values, name):
+# The most hosts the page Hosts not in Checkmk lists
+NOT_IN_CHECKMK_LIMIT = 1000
+
+
+def find_hosts_not_in_checkmk(account_name, include_filtered=False):
+    """
+    The Syncer hosts and objects the setup of Checkmk has no host for,
+    case ignored, with their labels and templates and a template suggested
+    by similar hostnames. Hosts the Checkmk Filter rules leave out only
+    with ``include_filtered``, marked. Only hosts the current user may
+    see, at most NOT_IN_CHECKMK_LIMIT.
+    """
+    # pylint: disable=import-outside-toplevel
+    from flask_login import current_user
+    from application.views.data_quality import filtered_host_query, iter_filtered_hosts
+    from .cmk2 import CMK2
+    in_checkmk = {name.lower() for name in _fetch_checkmk_setup_hosts(CMK2(account_name))}
+    query = filtered_host_query()
+    ignored = {host.hostname for host, _attributes in iter_filtered_hosts('Checkmk', query)}
+    names = _template_name_map()
+    rows = []
+    for host in query.only('hostname', 'labels', 'cmdb_templates').no_dereference() \
+            .order_by('hostname'):
+        if host.hostname.lower() in in_checkmk:
+            continue
+        filtered = host.hostname in ignored
+        if filtered and not include_filtered:
+            continue
+        rows.append({'name': host.hostname, 'labels': host.labels or {},
+                     'templates': _template_names(host, names), 'filtered': filtered})
+    total = len(rows)
+    rows = rows[:NOT_IN_CHECKMK_LIMIT]
+    _add_suggestions(rows, names, current_user.template_scope())
+    return {'hosts': rows, 'missing': total, 'total': len(in_checkmk),
+            'attribute_key': DQ_ATTRIBUTE_KEY}
+
+
+def write_dq_attribute(values, name):
     """
     Write the attribute ``name`` with the value given per host in
     ``values`` (hostname -> value) to the inventory of those hosts, under
-    FILTERED_ATTRIBUTE_KEY, where an import does not replace it. An empty
+    DQ_ATTRIBUTE_KEY, where an import does not replace it. An empty
     value removes the attribute. Only hosts the current user may see.
     Returns the number of hosts changed.
     """
@@ -596,7 +647,7 @@ def write_filtered_attribute(values, name):
     from application.helpers.mongo_keys import validate_mongo_key
     from application.models.host import Host
     from application.views.host import _scope_hosts_to_user
-    key = f'{FILTERED_ATTRIBUTE_KEY}__{name}'
+    key = f'{DQ_ATTRIBUTE_KEY}__{name}'
     validate_mongo_key(key, "inventory")
     changed = 0
     for host in _scope_hosts_to_user(Host.objects(
