@@ -43,6 +43,7 @@ from .views import (
     CheckmkConfigChecksView,
     CheckmkDataQualityView, CheckmkUppercaseScanView,
     CheckmkNonFqdnScanView, CheckmkNotInSyncerScanView, CheckmkFilteredInCmkScanView,
+    CheckmkNotInCmkScanView,
     CheckmkFolderPermissionsCleanupView,
     CheckmkFolderView,
     CheckmkRuleOptimizationView,
@@ -108,6 +109,7 @@ def _data_quality_views(admin):
             (CheckmkNonFqdnScanView, "Hosts without FQDN", "checkmk_dq_non_fqdn"),
             (CheckmkNotInSyncerScanView, "Hosts not in the Syncer",
              "checkmk_dq_not_in_syncer"),
+            (CheckmkNotInCmkScanView, "Hosts not in Checkmk", "checkmk_dq_not_in_cmk"),
             (CheckmkFilteredInCmkScanView, "Filtered Hosts in Checkmk",
              "checkmk_dq_filtered_in_cmk")):
         views.append(view(name=name, category="Data Quality", endpoint=endpoint,

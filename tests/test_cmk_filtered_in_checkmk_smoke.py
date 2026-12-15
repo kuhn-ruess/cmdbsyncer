@@ -1,5 +1,6 @@
 """
-Smoke test: Checkmk Data Quality, Filtered Hosts in Checkmk. Lists the hosts
+Smoke test: Checkmk Data Quality, Filtered Hosts in Checkmk and Hosts not in
+Checkmk. Lists the hosts
 the Checkmk filter leaves out that Checkmk still has, suggests the template
 of hosts with similar names, writes the Checkmk folder to an attribute an
 import keeps and assigns the picked template.
@@ -32,6 +33,7 @@ db = make('tpl_db', object_type='template')
 make('web-ber01', [web])
 make('web-ber02', [web])
 make('web-ham01', [db])
+make('web-ham02', [db])
 make('web-ber07')
 make('web-ber08')
 make('db-ber01')
@@ -78,6 +80,23 @@ eq([t.hostname for t in Host.objects.get(hostname='web-ber07').cmdb_templates], 
    'the picked template is assigned')
 eq([t.hostname for t in Host.objects.get(hostname='web-ber01').cmdb_templates], ['tpl_web'],
    'a host not ticked keeps its templates')
+
+# Hosts not in Checkmk: the filtered ones only with the option
+missing = '/admin/checkmk_dq_not_in_cmk/'
+for option, expected in ((False, ['web-ham01', 'web-ham02']),
+                         (True, ['web-ber02', 'web-ber08', 'web-ham01', 'web-ham02'])):
+    data = {'account': 'cmk', 'csrf_token': csrf(missing)}
+    if option:
+        data['include_filtered'] = '1'
+    table = check(missing + 'scan', 200, method='post', data=data) \
+        .get_data(as_text=True).split('<tbody>')[1].split('</tbody>')[0]
+    eq(sorted(name for name in ('web-ber01', 'web-ber02', 'web-ber07', 'web-ber08',
+                                'web-ham01', 'web-ham02', 'db-ber01')
+              if f'value="{name}"' in table),
+       expected, f'hosts not in Checkmk, filtered ones included: {option}')
+row = table.split('value="web-ham01"')[1].split('</tr>')[0]
+eq('<option value="tpl_db"\\n                                        selected' in row, True,
+   'a listed host gets the template of the other listed host with a similar name')
 print('FILTERED_IN_CMK_OK')
 '''
 
