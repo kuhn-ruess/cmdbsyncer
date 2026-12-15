@@ -198,6 +198,8 @@ class SyncVirtualMachines(SyncNetbox):
                 if not hostname:
                     continue
                 num_seen += 1
+                # The device a VM is pinned to, a host the VM runs on
+                runs_on = getattr(getattr(vm, 'device', None), 'name', None)
                 labels = vm.__dict__
                 for what in ['has_details', 'api',
                              'default_ret', 'endpoint',
@@ -208,6 +210,8 @@ class SyncVirtualMachines(SyncNetbox):
                 result = self.handle_nb_attributes(labels)
                 for hostname, host_obj in hosts:
                     print(f"\n{cc.HEADER}Process VM: {hostname}{cc.ENDC}")
+                    if not self.config.get('shadow_mode'):
+                        host_obj.set_import_relation('runs_on', runs_on, 'netbox')
                     update_import_host(host_obj, result, self.config, import_id=import_id)
             except Exception as error:  # pylint: disable=broad-exception-caught
                 if self.debug:

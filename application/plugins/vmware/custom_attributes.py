@@ -16,7 +16,9 @@ from syncerapi.v1.inventory import (
     run_inventory,
 )
 
-from application import logger
+from application import app, logger
+from application.helpers.get_account import account_allows
+from application.helpers.import_hostnames import import_hostnames
 from application.helpers.progress import make_progress
 from .vmware import VMWareVcenterPlugin
 
@@ -263,6 +265,23 @@ class VMwareCustomAttributesPlugin(VMWareVcenterPlugin):
             self.console(f"   [dry-run] would update: {changes}")
         logger.debug(" Updated: %s", changes)
 
+    def set_runs_on(self, data):
+        """
+        Relate every VM host to the ESXi host it runs on, when the Syncer
+        knows that host. Only in CMDB mode, the only mode with relations.
+        """
+        if not app.config.get('CMDB_MODE') \
+                or not account_allows(self.config, 'inventorize'):
+            return
+        for attributes in data:
+            # _collect turns a missing ESXi host into the string 'None'
+            esxi = attributes.get('runtime_host')
+            esxi = None if esxi == 'None' else esxi
+            for hostname in import_hostnames(attributes['name'], self.config, attributes):
+                host = Host.get_host(hostname, create=False)
+                if host and host.set_import_relation('runs_on', esxi, 'vmware'):
+                    host.save()
+
     def inventorize_attributes(self):
         """
         Inventorize the VMs' vCenter Custom Attributes
@@ -273,6 +292,7 @@ class VMwareCustomAttributesPlugin(VMWareVcenterPlugin):
             logger.info("Dry-run: would inventorize %s VMs, nothing written", len(data))
             return
         run_inventory(self.config, [(x['name'], x) for x in data])
+        self.set_runs_on(data)
 
     def inventorize_hardware(self):
         """
@@ -284,3 +304,4 @@ class VMwareCustomAttributesPlugin(VMWareVcenterPlugin):
             logger.info("Dry-run: would inventorize %s VMs, nothing written", len(data))
             return
         run_inventory(self.config, [(x['name'], x) for x in data], sub_key='hardware')
+        self.set_runs_on(data)

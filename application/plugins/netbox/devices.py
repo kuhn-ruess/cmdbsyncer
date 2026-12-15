@@ -194,6 +194,8 @@ class SyncDevices(SyncNetbox):
                 if not hostname:
                     continue
                 num_seen += 1
+                # A device in a device bay is part of its parent device
+                member_of = getattr(getattr(device, 'parent_device', None), 'name', None)
                 labels = device.__dict__
                 for what in ['has_details', 'api',
                              'default_ret', 'endpoint',
@@ -203,6 +205,8 @@ class SyncDevices(SyncNetbox):
                 rendered_labels = self.handle_nb_attributes(labels)
                 for hostname, host_obj in hosts:
                     print(f"\n{CC.HEADER}Process Device: {hostname}{CC.ENDC}")
+                    if not self.config.get('shadow_mode'):
+                        host_obj.set_import_relation('member_of', member_of, 'netbox')
                     update_import_host(host_obj, rendered_labels, self.config,
                                        import_id=import_id)
             except Exception as error:  # pylint: disable=broad-exception-caught

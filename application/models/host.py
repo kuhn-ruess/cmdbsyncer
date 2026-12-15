@@ -995,6 +995,47 @@ class Host(HostLabelsMixin, db.Document):
             return True
         return False
 
+    def set_import_relation(self, rtype, target_name, source):
+        """
+        Keep the one relation of type `rtype` an import sets for this
+        host: to the host `target_name`. A relation of that type from the
+        same `source` to another host goes, so a VM that moved follows
+        its new host. `target_name` is the name in the source system, a
+        host renamed on import is found by its import name. Without a
+        target name, or with a name the Syncer has no host or object
+        for, the relation of `source` is removed.
+        Relations of other sources, like manual ones, stay.
+
+        Only in CMDB mode, the only mode that shows relations.
+
+        Returns:
+            bool: True if the relations changed.
+        """
+        if not app.config.get('CMDB_MODE'):
+            return False
+        target = None
+        if target_name:
+            # The name of the source, which a hostname rewrite may have
+            # changed on import: that host keeps it in import_name
+            target = Host.objects(hostname=target_name,
+                                  object_type__ne='template').first() \
+                or Host.objects(import_name=target_name,
+                                object_type__ne='template').first()
+        changed = False
+        for rel in list(self.relations or []):
+            if rel.type != rtype or rel.source != source:
+                continue
+            current = relation_target(rel)
+            if target and current and current.pk == target.pk:
+                continue
+            self.relations.remove(rel)
+            name = current.hostname if current else 'deleted host'
+            self.add_log(f"Relation -{rtype} -> {name}")
+            changed = True
+        if target and self.add_relation(target, rtype, source=source):
+            changed = True
+        return changed
+
     def get_dependents(self, rtype='depends_on'):
         """
         Return Hosts that point at this host with `rtype` — i.e. the
