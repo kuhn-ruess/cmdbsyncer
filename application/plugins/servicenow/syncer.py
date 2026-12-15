@@ -1013,13 +1013,14 @@ class SyncServiceNow(Plugin):
         for table in tables:
             print(f"{CC.OKGREEN} -- {CC.ENDC}ServiceNow: Processing table {table}")
             count = 0
+            unnamed = 0
 
             for record in self.get_table(table):
                 labels = self.flatten_record(record)
 
                 hostnames = self.record_hostnames(labels)
                 if not hostnames:
-                    self.log_details.append(('unnamed_record_skipped', table))
+                    unnamed += 1
                     continue
 
                 for hostname in hostnames:
@@ -1030,4 +1031,8 @@ class SyncServiceNow(Plugin):
                     else:
                         print(f"{CC.WARNING} * {CC.ENDC} Managed by different master")
 
+            if unnamed:
+                # One entry per table, a line per record floods the log.
+                self.log_details.append(
+                    ('skipped_without_hostname', f"{table}: {unnamed} records"))
             print(f"{CC.OKGREEN} -- {CC.ENDC}Imported {count} objects from {table}\n")
