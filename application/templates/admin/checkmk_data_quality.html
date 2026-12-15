@@ -306,6 +306,121 @@
     </div>
     {% endif %}
 
+    {% if filtered_in_cmk %}
+    <div class="card app-card mb-4">
+        <div class="card-header">
+            Filtered hosts still in <strong>{{ selected_account }}</strong>
+            <span class="badge badge-warning ml-1">{{ filtered_in_cmk.hosts | length }}</span>
+            <span class="text-muted">of {{ filtered_in_cmk.filtered }} filtered hosts,
+                {{ filtered_in_cmk.total }} hosts in Checkmk</span>
+        </div>
+        <div class="card-body">
+            {% if filtered_in_cmk.hosts %}
+            <p class="text-muted">
+                The Checkmk Filter rules leave these hosts out of the export, yet
+                Checkmk has them. Write their Checkmk folder, or any other value,
+                to an attribute: it is kept in the inventory of the host as
+                <code>{{ filtered_in_cmk.attribute_key }}__&lt;name&gt;</code>, an
+                import does not replace it, and rules can use it. An empty value
+                removes it. Or give each host the template picked in its row, the
+                suggestion comes from the templates of hosts with a similar name.
+            </p>
+            <form method="POST" action="{{ url_for('.write_attribute') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                <div class="form-row align-items-end mb-2">
+                    <div class="col-auto">
+                        <label for="dq_attribute_name" class="small mb-0">Attribute name</label>
+                        <input class="form-control form-control-sm" id="dq_attribute_name"
+                               name="attribute_name" value="folder">
+                    </div>
+                    <div class="col-auto">
+                        <label for="dq_attribute_value" class="small mb-0">
+                            Value (<code>{{ '{{ folder }}' }}</code>, <code>{{ '{{ hostname }}' }}</code>)
+                        </label>
+                        <input class="form-control form-control-sm" id="dq_attribute_value"
+                               name="attribute_value" value="{{ '{{ folder }}' }}">
+                    </div>
+                </div>
+                <div class="mb-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary dq-toggle"
+                            data-target=".dq-filtered">Toggle all</button>
+                </div>
+                <div class="table-responsive mb-3" style="max-height:480px;overflow-y:auto;">
+                    <table class="table table-sm">
+                        <thead>
+                            <tr>
+                                <th></th><th>Host</th><th>Checkmk folder</th>
+                                <th>Checkmk labels</th><th>Templates</th><th>Template to assign</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        {% for host in filtered_in_cmk.hosts %}
+                        <tr>
+                            <td>
+                                <input class="dq-filtered" type="checkbox" name="hosts"
+                                       id="filtered-{{ loop.index }}" value="{{ host.name }}">
+                                <input type="hidden" name="folder:{{ host.name }}"
+                                       value="{{ host.folder }}">
+                            </td>
+                            <td>
+                                <label for="filtered-{{ loop.index }}" class="mb-0">
+                                    <code>{{ host.name }}</code>
+                                </label>
+                                {% if host.cmk_name != host.name %}
+                                <br><small class="text-muted">in Checkmk {{ host.cmk_name }}</small>
+                                {% endif %}
+                            </td>
+                            <td><code>{{ host.folder }}</code></td>
+                            <td>
+                                {% for key, value in host.labels | dictsort %}
+                                <span class="badge badge-light">{{ key }}:{{ value }}</span>
+                                {% endfor %}
+                            </td>
+                            <td>
+                                {% for tpl in host.templates %}<code>{{ tpl }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+                            </td>
+                            <td>
+                                <select class="form-control form-control-sm"
+                                        name="template:{{ host.name }}" aria-label="Template">
+                                    <option value="">none</option>
+                                    {% for tpl in templates %}
+                                    <option value="{{ tpl }}"
+                                        {% if host.suggestion and host.suggestion.template == tpl %}selected{% endif %}>{{ tpl }}</option>
+                                    {% endfor %}
+                                </select>
+                                {% if host.suggestion %}
+                                <small class="text-muted">
+                                    suggested: {{ host.suggestion.hosts }} of {{ host.suggestion.of }}
+                                    hosts named <code>{{ host.suggestion.basis }}</code>
+                                </small>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <button type="submit" class="btn btn-primary dq-submit"
+                        data-target=".dq-filtered" disabled>
+                    <i class="fa fa-pencil"></i> Write attribute to
+                    <span class="dq-count">0</span> selected host(s)
+                </button>
+                <button type="submit" class="btn btn-secondary dq-submit ml-2"
+                        formaction="{{ url_for('.assign_templates') }}"
+                        data-target=".dq-filtered" disabled>
+                    <i class="fa fa-tags"></i> Assign the picked template to
+                    <span class="dq-count">0</span> selected host(s)
+                </button>
+            </form>
+            {% else %}
+            <p class="text-muted mb-0">
+                Checkmk has none of the hosts the Checkmk Filter rules leave out.
+            </p>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+
     {% if report %}
     {% set s = report.summary %}
     <div class="card app-card mb-4">
@@ -794,7 +909,7 @@
                 });
             }
             document.addEventListener('change', function (event) {
-                if (event.target.matches('.dq-missing, .dq-existing, .dq-takeover, .dq-restore')) {
+                if (event.target.matches('.dq-missing, .dq-existing, .dq-takeover, .dq-restore, .dq-filtered')) {
                     updateCounts();
                 }
             });
