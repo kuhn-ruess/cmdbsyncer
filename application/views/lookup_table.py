@@ -2,7 +2,8 @@
 Lookup Table View
 """
 from markupsafe import Markup, escape
-from flask import flash
+from flask import flash, jsonify, request, url_for
+from flask_admin import expose
 from flask_admin.form import rules
 from flask_login import current_user
 from wtforms import StringField, TextAreaField
@@ -46,6 +47,129 @@ _HELP = Markup(
     "<li><code>{% for row in lookup_rows('table_name') %}{{ row.location }}"
     "{% endfor %}</code> loops over every line, in both modes.</li>"
     '</ul></div>')
+
+
+def lookup_preview(name, mode, entries, key):
+    """
+    What the templates get from a table as typed in the form: its
+    columns, which one is the key and which one `lookup()` returns, the
+    call to copy and, for `key`, the result.
+    """
+    columns, rows, errors = parse_lookup_table(entries or '', mode)
+    name = (name or '').strip() or 'table_name'
+    result = {'errors': errors, 'columns': columns, 'rows': len(rows),
+              'mode': mode or ''}
+    if errors or not columns:
+        return result
+    if mode == MODE_TABLE:
+        result['call'] = (f"{{% for row in lookup_rows('{name}') %}}"
+                          f"{{{{ row.{columns[0]} }}}}{{% endfor %}}")
+        return result
+    result['key_column'] = columns[0]
+    result['value_column'] = columns[1]
+    result['call'] = f"{{{{ lookup('{name}', <attribute>) }}}}"
+    result['other_calls'] = [f"{{{{ lookup('{name}', <attribute>, '{column}') }}}}"
+                             for column in columns[2:]]
+    key = (key or '').strip()
+    if key:
+        row = next((row for row in rows if row[columns[0]] == key), None)
+        result['key'] = key
+        result['found'] = row is not None
+        result['value'] = row[columns[1]] if row else ''
+    return result
+
+
+_PREVIEW = """
+<div id="lookup-preview" class="app-card small" style="margin-top: 8px; padding: 10px;"
+     data-url="%(url)s">
+  <b>Preview</b>
+  <div class="lookup-preview-body" style="margin-top: 6px;"></div>
+  <div class="lookup-preview-test" style="margin-top: 8px; display: none;">
+    Test a key: <input type="text" class="form-control form-control-sm lookup-preview-key"
+      style="display: inline-block; width: 220px;" placeholder="value of the attribute">
+    <span class="lookup-preview-result" style="margin-left: 8px;"></span>
+  </div>
+</div>
+<script>
+(function () {
+  var box = document.getElementById('lookup-preview');
+  var form = box.closest('form');
+  var body = box.querySelector('.lookup-preview-body');
+  var test = box.querySelector('.lookup-preview-test');
+  var keyInput = box.querySelector('.lookup-preview-key');
+  var result = box.querySelector('.lookup-preview-result');
+  var timer = null;
+  function esc(text) {
+    var div = document.createElement('div');
+    div.textContent = text == null ? '' : String(text);
+    return div.innerHTML;
+  }
+  function code(text) { return '<code>' + esc(text) + '</code>'; }
+  function show(data) {
+    if (data.errors && data.errors.length) {
+      body.innerHTML = '<span class="text-danger">' + data.errors.map(esc).join('<br>')
+        + '</span>';
+      test.style.display = 'none';
+      return;
+    }
+    if (!data.columns || !data.columns.length) {
+      body.innerHTML = '<em>Paste the table: first line the column names.</em>';
+      test.style.display = 'none';
+      return;
+    }
+    var html = 'Header (not an entry): ' + data.columns.map(code).join(' ')
+      + ', ' + data.rows + ' entries.<br>';
+    if (data.key_column) {
+      html += 'Searched in the first column ' + code(data.key_column)
+        + ', the result is the column ' + code(data.value_column) + '.<br>'
+        + 'Use: ' + code(data.call) + ', with the attribute of the host whose '
+        + 'value is a key, without quotes.';
+      if (data.other_calls.length) {
+        html += '<br>Other columns: ' + data.other_calls.map(code).join(', ');
+      }
+      test.style.display = '';
+      if (data.key !== undefined) {
+        result.innerHTML = data.found ? '&rarr; ' + code(data.value)
+          : '<span class="text-warning">not in the table, the default '
+            + '(empty) is used</span>';
+      } else {
+        result.innerHTML = '';
+      }
+    } else {
+      html += 'Mode Table: loop over the rows, e.g. ' + code(data.call);
+      test.style.display = 'none';
+    }
+    body.innerHTML = html;
+  }
+  function refresh() {
+    var data = new FormData();
+    ['csrf_token', 'name', 'mode', 'entries'].forEach(function (field) {
+      var input = form.querySelector('[name="' + field + '"]');
+      data.append(field, input ? input.value : '');
+    });
+    data.append('key', keyInput.value);
+    fetch(box.dataset.url, {method: 'POST', body: data, credentials: 'same-origin'})
+      .then(function (response) { return response.json(); })
+      .then(show)
+      .catch(function () { body.innerHTML = '<em>No preview available.</em>'; });
+  }
+  function later() { clearTimeout(timer); timer = setTimeout(refresh, 400); }
+  ['name', 'mode', 'entries'].forEach(function (field) {
+    var input = form.querySelector('[name="' + field + '"]');
+    if (input) { input.addEventListener('input', later); input.addEventListener('change', later); }
+  });
+  keyInput.addEventListener('input', later);
+  refresh();
+})();
+</script>
+"""
+
+
+class _PreviewRule(rules.BaseRule):  # pylint: disable=too-few-public-methods
+    """The preview box, with the URL of the view it belongs to."""
+
+    def __call__(self, form, form_opts=None, field_args=None):
+        return Markup(_PREVIEW % {'url': escape(url_for('.preview'))})
 
 
 class LookupTableView(DefaultModelView):
@@ -99,9 +223,16 @@ class LookupTableView(DefaultModelView):
             section('2', 'out', 'Table',
                     'First line names the columns, every further line is a row.',
                     [rules.HTML(_HELP),
-                     rules.Field('entries')]),
+                     rules.Field('entries'),
+                     _PreviewRule()]),
         ),
     ]
+
+    @expose('/preview/', methods=('POST',))
+    def preview(self):
+        """The preview of the table in the form, see `lookup_preview`."""
+        return jsonify(lookup_preview(request.form.get('name'), request.form.get('mode'),
+                                      request.form.get('entries'), request.form.get('key')))
 
     def validate_form(self, form):
         """
