@@ -31,10 +31,13 @@ class EdaEventAction(db.EmbeddedDocument):
 
     `event` is the name the rulebook matches on. `extra_vars` is YAML
     (Jinja rendered with the host attributes first) and travels as the
-    `vars` of the event.
+    `vars` of the event. A `payload` (YAML the same way) replaces the
+    whole body instead, `event` then only names it in the history. An
+    event has one of the two, the form refuses both.
     """
     event = db.StringField(required=True)
     extra_vars = db.StringField()
+    payload = db.StringField()
     resend_after_hours = db.IntField(default=DEFAULT_RESEND_HOURS)
 
     meta = {

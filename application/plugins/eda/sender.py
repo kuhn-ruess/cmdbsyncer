@@ -21,8 +21,12 @@ RESPONSE_EXCERPT = 500
 def build_payload(hostname, event, shown=False):
     """
     The JSON body of one event, as the rulebook sees it in event.payload.
-    `shown` gives the copy for the history, secrets masked.
+    `shown` gives the copy for the history, secrets masked. An outcome
+    with its own payload sends that as it is.
     """
+    if event.get('payload') is not None:
+        payload = event['shown_payload'] if shown else event['payload']
+        return json.loads(json.dumps(payload, default=str))
     payload = {
         'source': 'cmdbsyncer',
         'event': event['event'],
