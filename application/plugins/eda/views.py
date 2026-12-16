@@ -11,6 +11,7 @@ from flask_admin.form import rules as form_rules
 from flask_login import current_user
 from markupsafe import Markup, escape
 from wtforms import HiddenField, StringField, TextAreaField
+from wtforms.validators import ValidationError
 
 from application.helpers.get_account import mask_account_secrets
 from application.models.account import Account
@@ -36,7 +37,9 @@ def _render_eda_outcomes(_view, _context, model, _name):
     html = ""
     for entry in model.outcomes:
         extra = ""
-        if entry.extra_vars:
+        if entry.payload:
+            extra = f'<pre class="syncer-code">{escape(entry.payload)}</pre>'
+        elif entry.extra_vars:
             extra = f'<pre class="syncer-code">{escape(entry.extra_vars)}</pre>'
         html += f'''
             <div class="card">
@@ -89,8 +92,10 @@ class EdaEventRuleView(RuleModelView):  # pylint: disable=too-many-ancestors
         outcome_fields=[form_rules.Field('outcomes')],
         outcome_title='Events',
         outcome_desc='Which event(s) matching hosts send to Event Driven Ansible. '
-                     'Extra Vars are YAML key: value pairs, Jinja with the host '
-                     'attributes is allowed.',
+                     'Each event takes either Extra Vars, sent in the fixed format '
+                     'with event name and hostname, or its own Payload, sent as it is. '
+                     'Both are YAML key: value pairs, Jinja with the host attributes '
+                     'and {{ACCOUNT:name:field}} is allowed.',
     )
 
     form_subdocuments = dict(RuleModelView.form_subdocuments)
@@ -100,15 +105,25 @@ class EdaEventRuleView(RuleModelView):  # pylint: disable=too-many-ancestors
                 'form_overrides': {
                     'event': StringField,
                     'extra_vars': TextAreaField,
+                    'payload': TextAreaField,
                 },
                 'form_args': {
                     'event': {
-                        'description': 'Name the rulebook matches on as '
-                                       'event.payload.event, e.g. register_agent_tls',
+                        'label': 'Event Name',
+                        'description': 'With Extra Vars: sent as event.payload.event, '
+                                       'the rulebook matches on it, e.g. register_agent_tls. '
+                                       'With a Payload: only the name in the Event History',
                     },
                     'extra_vars': {
-                        'description': 'YAML, sent as event.payload.vars. '
-                                       'Example: os: "{{ os }}"',
+                        'label': 'Extra Vars (or Payload)',
+                        'description': 'YAML, sent as event.payload.vars next to event, '
+                                       'hostname and rule. Example: os: "{{ os }}"',
+                    },
+                    'payload': {
+                        'label': 'Payload (or Extra Vars)',
+                        'description': 'YAML, sent as the whole event.payload, nothing '
+                                       'added. Example: action: deploy, '
+                                       'host: "{{ HOSTNAME }}"',
                     },
                     'resend_after_hours': {
                         'description': 'Send again after this many hours while '
@@ -117,10 +132,19 @@ class EdaEventRuleView(RuleModelView):  # pylint: disable=too-many-ancestors
                 },
                 'form_widget_args': {
                     'extra_vars': {'rows': 4, 'style': 'font-family: monospace;'},
+                    'payload': {'rows': 8, 'style': 'font-family: monospace;'},
                 },
             },
         },
     }
+
+    def on_model_change(self, form, model, is_created):
+        """An event takes Extra Vars or a Payload, not both"""
+        for outcome in model.outcomes:
+            if (outcome.extra_vars or '').strip() and (outcome.payload or '').strip():
+                raise ValidationError(f"Event {outcome.event}: either Extra Vars "
+                                      "or a Payload, not both")
+        super().on_model_change(form, model, is_created)
 
     def is_accessible(self):
         """Overwrite"""

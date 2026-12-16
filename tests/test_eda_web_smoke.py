@@ -211,5 +211,65 @@ class TestEdaRuleSecret(unittest.TestCase):
         self.assertIn('RULE_SECRET_OK', result.stdout)
 
 
+OWN_PAYLOAD = LOGIN + r"""
+import json
+from unittest.mock import Mock
+from application.models.account import Account
+from application.models.host import Host
+from application.plugins.eda.models import EdaEventLog
+from application.plugins.eda.sender import EdaSender
+
+for name, secret in (('eda', 'tok'), ('cmk', 'cmk-secret')):
+    account = Account(name=name, type='eda', enabled=True, username='automation',
+                      address='https://' + name + '.example.com')
+    account.set_password(secret)
+    account.save()
+
+form = '/admin/edaeventrule/new/'
+check(form, 302, method='post', data={
+    'csrf_token': csrf(form),
+    'name': 'Deploy',
+    'condition_typ': 'anyway',
+    'sort_field': '0',
+    'enabled': 'y',
+    'outcomes-0-event': 'deploy',
+    'outcomes-0-payload': (
+        'action: deploy\n'
+        'checkmk_automation_secret: "{{ACCOUNT:cmk:password}}"\n'
+        'checkmk_server_url: "{{ACCOUNT:cmk:address}}"\n'
+        'cmk_register_hostname: "{{ HOSTNAME }}"\n'
+        "cmk_register_tls: {{ 'TLS is not' in cmk_svc__check_mk_agent_output }}\n"
+        "cmk_register_bakery: {{ 'updater is not' in cmk_svc__check_mk_agent_output }}\n"),
+    'outcomes-0-resend_after_hours': '24',
+})
+host = Host.get_host('srv01')
+host.update_inventory('cmk_svc', {'check_mk_agent_output': 'TLS is not activated'})
+host.save()
+
+sender = EdaSender('eda')
+sender.inner_request = Mock(return_value=Mock(status_code=200, text='ok'))
+eq(sender.send_events()['sent'], 1, 'events sent')
+eq(sender.inner_request.call_args.kwargs['json'], {
+    'action': 'deploy', 'checkmk_automation_secret': 'cmk-secret',
+    'checkmk_server_url': 'https://cmk.example.com', 'cmk_register_hostname': 'srv01',
+    'cmk_register_tls': True, 'cmk_register_bakery': False}, 'sent payload')
+logged = json.loads(EdaEventLog.objects.get(hostname='srv01').payload)
+eq(logged['checkmk_automation_secret'], '********', 'secret in the history')
+check('/admin/edaeventrule/', 200)
+print('OWN_PAYLOAD_OK')
+"""
+
+
+@unittest.skipUnless(HAVE_MONGOMOCK, SKIP_REASON)
+class TestEdaOwnPayload(unittest.TestCase):
+    """An outcome with its own payload sends it as the whole body"""
+
+    def test_own_payload_sent_as_is(self):
+        """Top level keys, Jinja flags and account references as written."""
+        result = run_against_app(OWN_PAYLOAD, 'False')
+        self.assertEqual(result.returncode, 0, f"{result.stdout}\n{result.stderr}")
+        self.assertIn('OWN_PAYLOAD_OK', result.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()

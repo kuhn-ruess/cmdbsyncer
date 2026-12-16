@@ -84,7 +84,7 @@ def resend_hours(value):
 class EdaEventRuleEngine(Rule):
     """
     Collects the events of every matching rule under `events`, one entry
-    per outcome, with its vars already rendered for the host.
+    per outcome, with its vars or own payload already rendered for the host.
     """
 
     name = "Event Driven Ansible -> Events"
@@ -104,11 +104,16 @@ class EdaEventRuleEngine(Rule):
                 'resend_after_hours': resend_hours(outcome.get('resend_after_hours')),
                 'vars': {},
                 'shown_vars': {},
+                'payload': None,
+                'shown_payload': None,
                 'error': None,
             }
             try:
                 entry['vars'], entry['shown_vars'] = render_masked(
                     outcome.get('extra_vars'), self.attributes)
+                if (outcome.get('payload') or '').strip():
+                    entry['payload'], entry['shown_payload'] = render_masked(
+                        outcome['payload'], self.attributes)
             except ValueError as exc:
                 entry['error'] = str(exc)
             events.append(entry)
