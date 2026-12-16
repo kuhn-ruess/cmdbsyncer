@@ -206,12 +206,23 @@ class EdaSender(Plugin):
             self.log_error(f"{hostname}: {event['event']} failed: "
                            f"{answer[:RESPONSE_EXCERPT]}")
 
-    def send_events(self):
-        """Evaluate every host and send its events."""
-        for db_host in Host.get_export_hosts():
+    def send_events(self, hostname=None):
+        """
+        Evaluate every host, or only `hostname`, and send its events. A run
+        for one host leaves the streaks of the others as they are.
+        """
+        hosts = Host.get_export_hosts()
+        if hostname:
+            hosts = hosts.filter(hostname=hostname)
+            self.log_details.append(('host', hostname))
+        found = False
+        for db_host in hosts:
+            found = True
             for event in self.host_events(db_host):
                 self.handle_event(db_host.hostname, event)
-        if not self.dry_run:
+        if hostname and not found:
+            print(f" {CC.WARNING}*{CC.ENDC} {hostname}: no such active host")
+        if not self.dry_run and not hostname:
             self.log_details.append(('resolved', self.resolve_unmatched()))
         for key, value in self.counts.items():
             self.log_details.append((key, value))
