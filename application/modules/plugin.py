@@ -7,6 +7,7 @@ import time
 import json as mod_json
 import atexit
 import uuid
+import warnings
 import os
 import re
 import tempfile
@@ -18,6 +19,8 @@ from urllib.parse import urlsplit
 from mongoengine.errors import DoesNotExist
 import requests
 from requests.utils import select_proxy
+from urllib3 import disable_warnings
+from urllib3.exceptions import InsecureRequestWarning
 from application import logger, app, log
 from application.models.account import pop_master_skips
 from application.helpers.import_hostnames import pop_invalid_hostnames
@@ -40,13 +43,8 @@ from syncerapi.v1 import (
     cc,
 )
 
-# Suppress urllib3 InsecureRequestWarning once for the whole process when
-# the legacy DISABLE_SSL_ERRORS toggle is on. Plugins import Plugin, so
-# this side-effect runs before any HTTP call and replaces the per-plugin
-# duplicates that used to live in cmk2/netbox/idoit/cisco_dna/vmware.
+# Legacy DISABLE_SSL_ERRORS: no InsecureRequestWarning in the whole process
 if app.config.get("DISABLE_SSL_ERRORS"):
-    from urllib3.exceptions import InsecureRequestWarning
-    from urllib3 import disable_warnings
     disable_warnings(InsecureRequestWarning)
 
 _REDACTION = '***REDACTED***'
@@ -666,7 +664,11 @@ class Plugin():
         safe_to_repeat = read_only or method in ('get', 'head', 'options')
         for attempt in range(1, max_retries+1):
             try:
-                resp = self._http_session.request(method, url, **payload)
+                with warnings.catch_warnings():
+                    # Verification is off on purpose, no warning per request
+                    if payload['verify'] is False:
+                        warnings.simplefilter('ignore', InsecureRequestWarning)
+                    resp = self._http_session.request(method, url, **payload)
                 break
             except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
                 if not safe_to_repeat and not isinstance(e, requests.exceptions.ConnectTimeout):
