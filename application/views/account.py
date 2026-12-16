@@ -362,6 +362,18 @@ def without_cron(model):
 _NO_CRON = 'In no cron job'
 
 
+def _render_address(_view, _context, model, _name):
+    """
+    The address on one line, cut with an ellipsis: a long event stream
+    URL would otherwise squeeze the column to a few characters a line.
+    The full address shows on hover.
+    """
+    address = model.address or ''
+    return Markup(f'<span title="{escape(address)}" style="display: inline-block; '
+                  'max-width: 280px; overflow: hidden; text-overflow: ellipsis; '
+                  f'white-space: nowrap; vertical-align: bottom;">{escape(address)}</span>')
+
+
 def _render_role(_view, _context, model, _name):
     """The role, with a warning when no cron job uses the account"""
     html = escape(dict(account_restrictions).get(model.restrict_to or '', ''))
@@ -698,6 +710,7 @@ class AccountModelView(_SourceViewMixin, DefaultModelView):
         return redirect(request.referrer or url_for('.index_view'))
 
     column_formatters = {
+        'address': _render_address,
         'password': _render_custom_data,
         'plugin_settings': _render_plugin_data,
         'type': _render_type,
