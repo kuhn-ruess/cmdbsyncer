@@ -10,6 +10,7 @@ def bare_sender(**config):
     instance.config = {'address': 'https://eda.example.com/hook'} | config
     instance.account_name = 'eda'
     instance.dry_run = False
+    instance.force = False
     instance.log_details = []
     instance.counts = {'sent': 0, 'failed': 0, 'skipped': 0}
     return instance

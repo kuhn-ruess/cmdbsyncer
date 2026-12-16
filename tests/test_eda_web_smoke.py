@@ -316,5 +316,44 @@ class TestEdaBrokenJinja(unittest.TestCase):
         self.assertIn('BROKEN_JINJA_OK', result.stdout)
 
 
+FORCE = LOGIN + r"""
+from unittest.mock import Mock, patch
+from application.models.account import Account
+from application.models.host import Host
+from application.plugins.eda import send_events
+from application.plugins.eda.models import EdaEventAction, EdaEventLog, EdaEventRule
+from application.plugins.eda.sender import EdaSender
+
+account = Account(name='eda', type='eda', enabled=True, address='https://eda.example.com')
+account.set_password('tok')
+account.save()
+EdaEventRule(name='Deploy', condition_typ='anyway', enabled=True, outcomes=[
+    EdaEventAction(event='deploy', payload='action: deploy'),
+]).save()
+Host.get_host('srv01').save()
+
+post = Mock(return_value=Mock(status_code=200, text='ok'))
+with patch.object(EdaSender, 'inner_request', post), patch('builtins.print'):
+    send_events('eda')
+    send_events('eda')
+    eq(post.call_count, 1, 'sends without force')
+    send_events('eda', force=True)
+eq(post.call_count, 2, 'sends with force')
+eq(EdaEventLog.objects(hostname='srv01').count(), 2, 'history entries')
+print('FORCE_OK')
+"""
+
+
+@unittest.skipUnless(HAVE_MONGOMOCK, SKIP_REASON)
+class TestEdaForce(unittest.TestCase):
+    """--force sends what the resend time holds back"""
+
+    def test_force_sends_again(self):
+        """A second run skips the event, a forced one sends it."""
+        result = run_against_app(FORCE, 'False')
+        self.assertEqual(result.returncode, 0, f"{result.stdout}\n{result.stderr}")
+        self.assertIn('FORCE_OK', result.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()

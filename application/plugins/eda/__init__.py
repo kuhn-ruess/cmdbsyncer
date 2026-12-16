@@ -17,13 +17,15 @@ cli_eda = register_cli_group(app, 'eda', 'eda', "Event Driven Ansible")
 
 
 #   .-- Command: send events
-def send_events(account, dry_run=False, debug=False):
+def send_events(account, dry_run=False, debug=False, force=False):
     """
     Evaluate the EDA rules for every host and post their events to the
-    event stream of the account
+    event stream of the account. `force` sends them even when they were
+    sent within their resend time.
     """
     sender = EdaSender(account)
     sender.dry_run = dry_run
+    sender.force = force
     sender.debug = debug
     try:
         counts = sender.send_events()
@@ -38,12 +40,15 @@ def send_events(account, dry_run=False, debug=False):
 @click.argument('account')
 @click.option('--dry-run', is_flag=True, default=False,
               help='Only print the events, send and record nothing.')
+@click.option('--force', is_flag=True, default=False,
+              help='Send every matching event now, also when it was sent '
+                   'within its Resend After Hours.')
 @click.option('--debug', is_flag=True, default=False)
-def cli_send_events(account, dry_run, debug):
+def cli_send_events(account, dry_run, force, debug):
     """
     Send the events of the EDA rules to the event stream of ACCOUNT
     """
-    send_events(account, dry_run=dry_run, debug=debug)
+    send_events(account, dry_run=dry_run, debug=debug, force=force)
 #.
 
 
