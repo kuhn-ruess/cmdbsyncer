@@ -2,6 +2,7 @@
 Send the events of the Event Driven Ansible rules
 """
 import json
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 
 from requests.exceptions import RequestException
@@ -14,8 +15,25 @@ from .models import EdaEventLog, EdaEventRule, EdaEventState
 from .repeats import note_match, note_send, repeat_threshold
 from .rules import EdaEventRuleEngine
 
-# How much of an answer the history keeps
+# How much of an answer the error log shows
 RESPONSE_EXCERPT = 500
+# How much of the full answer (status line, headers, body) the history keeps
+RESPONSE_LIMIT = 20000
+
+
+def full_response(response, answer):
+    """
+    Status line, headers and body of the answer as one text, the error
+    of a request that got no answer as it is. Cut to RESPONSE_LIMIT.
+    """
+    if response is None:
+        return answer[:RESPONSE_LIMIT]
+    reason = getattr(response, 'reason', '')
+    headers = getattr(response, 'headers', None)
+    lines = [f"HTTP {response.status_code} {reason if isinstance(reason, str) else ''}".rstrip()]
+    if isinstance(headers, Mapping):
+        lines += [f"{name}: {value}" for name, value in headers.items()]
+    return ("\n".join(lines) + "\n\n" + answer)[:RESPONSE_LIMIT]
 
 
 def build_payload(hostname, event, shown=False):
@@ -161,6 +179,7 @@ class EdaSender(Plugin):
                   f"{json.dumps(shown)}")
             return
         if event['error']:
+            self.last_response = None
             ok, status, answer = False, None, event['error']
         else:
             ok, status, answer = self.post_event(payload)
@@ -170,11 +189,12 @@ class EdaSender(Plugin):
             rule_name=event['rule_name'],
             hostname=hostname,
             event=event['event'],
+            url=self.config['address'],
             payload=json.dumps(shown),
             sent_at=datetime.now(),
             status='success' if ok else 'failure',
             http_status=status,
-            response=answer[:RESPONSE_EXCERPT],
+            response=full_response(self.last_response, answer),
         ).save()
         note_send(state, ok, status, datetime.now())
         state.save()

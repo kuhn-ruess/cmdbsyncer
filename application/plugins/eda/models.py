@@ -81,6 +81,7 @@ class EdaEventLog(db.Document):
     rule_name = db.StringField()
     hostname = db.StringField()
     event = db.StringField()
+    url = db.StringField()
     payload = db.StringField()
 
     sent_at = db.DateTimeField()

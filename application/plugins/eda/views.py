@@ -26,7 +26,7 @@ from application.views.default import DefaultModelView
 
 from .models import EdaEventLog, EdaTestPayload, event_statuses, repeat_states
 from .rules import resolve_account_refs
-from .sender import RESPONSE_EXCERPT, EdaSender
+from .sender import EdaSender, full_response
 
 # Same right as the rest of Ansible: whoever may fire playbooks may send
 # events that start them.
@@ -178,6 +178,21 @@ def _format_status_field(_v, _c, m, p):
     return _status_markup(getattr(m, p, None))
 
 
+def _format_pre(_v, _c, m, p):
+    """A text kept as it is, line breaks included."""
+    return Markup(f'<pre class="syncer-code">{escape(getattr(m, p, None) or "")}</pre>')
+
+
+def _format_payload(_v, _c, m, p):
+    """The JSON of an event, indented."""
+    value = getattr(m, p, None) or ''
+    try:
+        value = json.dumps(json.loads(value), indent=2)
+    except ValueError:
+        pass
+    return Markup(f'<pre class="syncer-code">{escape(value)}</pre>')
+
+
 def _format_date(_v, _c, m, p):
     """Format datetime fields."""
     if value := getattr(m, p, None):
@@ -222,12 +237,14 @@ class EdaEventLogView(DefaultModelView):
 
     column_details_list = (
         'sent_at', 'hostname', 'event', 'rule_name', 'rule_id', 'account',
-        'status', 'http_status', 'payload', 'response',
+        'url', 'status', 'http_status', 'payload', 'response',
     )
 
     column_formatters_detail = {
         'sent_at': _format_date,
         'status': _format_status,
+        'payload': _format_payload,
+        'response': _format_pre,
     }
 
     def is_accessible(self):
@@ -314,22 +331,13 @@ def _sample_payload():
     }, indent=2)
 
 
-def _full_response(response, answer):
-    """Status line, headers and body of the answer as one text."""
-    if response is None:
-        return answer
-    lines = [f"HTTP {response.status_code} {response.reason or ''}".rstrip()]
-    lines += [f"{name}: {value}" for name, value in response.headers.items()]
-    return "\n".join(lines) + "\n\n" + answer
-
-
 def send_test_event(account, payload):
     """
     Post `payload` with its {{ACCOUNT:...}} references resolved to the
     event stream of `account` and record it in the Event History.
     Returns a dict with ok, status, url, the full response and the
     payload as sent, secrets masked. The history gets that masked
-    payload and an excerpt of the response.
+    payload and the full response.
     """
     resolved = resolve_account_refs(payload)
     with mask_account_secrets():
@@ -339,19 +347,21 @@ def send_test_event(account, payload):
         ok, status, answer = sender.post_event(resolved)
     finally:
         sender.close()
+    full_answer = full_response(sender.last_response, answer)
     EdaEventLog(
         account=sender.account_name,
         rule_name='Test Event',
         hostname=str(shown.get('hostname', '')),
         event=str(shown.get('event', '')),
+        url=sender.config['address'],
         payload=json.dumps(shown),
         sent_at=datetime.now(),
         status='success' if ok else 'failure',
         http_status=status,
-        response=answer[:RESPONSE_EXCERPT],
+        response=full_answer,
     ).save()
     return {'ok': ok, 'status': status, 'url': sender.config['address'],
-            'answer': _full_response(sender.last_response, answer),
+            'answer': full_answer,
             'payload': json.dumps(shown, indent=2)}
 
 

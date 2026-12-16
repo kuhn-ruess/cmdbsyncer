@@ -60,11 +60,18 @@ for name, output in (('srv01', 'TLS is not activated on monitored host'),
     host.update_inventory('cmk_svc', {'check_mk_agent_output': output})
     host.save()
 
+from requests import Response
+answer = Response()
+answer.status_code, answer.reason, answer._content = 200, 'OK', b'{"queued": true}'
+answer.headers['X-Request-Id'] = 'req-1'
 sender = EdaSender('eda')
-sender.inner_request = Mock(return_value=Mock(status_code=200, text='ok'))
+sender.inner_request = Mock(return_value=answer)
 eq(sender.send_events()['sent'], 1, 'events sent')
 kwargs = sender.inner_request.call_args.kwargs
 eq(kwargs['json']['hostname'], 'srv01', 'host of the event')
+entry = EdaEventLog.objects.get(hostname='srv01')
+eq((entry.url, entry.response), ('https://eda.example.com/hook',
+   'HTTP 200 OK\nX-Request-Id: req-1\n\n{"queued": true}'), 'url and answer in the history')
 eq(kwargs['json']['vars'], {'os': 'linux', 'port': 8000}, 'vars of the event')
 eq(kwargs['headers']['Authorization'], 'Bearer tok', 'token header')
 
