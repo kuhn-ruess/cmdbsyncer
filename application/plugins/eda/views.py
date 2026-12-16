@@ -14,6 +14,7 @@ from wtforms import HiddenField, StringField, TextAreaField
 from wtforms.validators import ValidationError
 
 from application.helpers.get_account import mask_account_secrets
+from application.helpers.syncer_jinja import check_jinja_syntax
 from application.models.account import Account
 from application.modules.rule.views import (
     RuleModelView,
@@ -139,11 +140,20 @@ class EdaEventRuleView(RuleModelView):  # pylint: disable=too-many-ancestors
     }
 
     def on_model_change(self, form, model, is_created):
-        """An event takes Extra Vars or a Payload, not both"""
+        """
+        An event takes Extra Vars or a Payload, not both, and its Jinja
+        has to compile
+        """
         for outcome in model.outcomes:
             if (outcome.extra_vars or '').strip() and (outcome.payload or '').strip():
                 raise ValidationError(f"Event {outcome.event}: either Extra Vars "
                                       "or a Payload, not both")
+            for label, value in (('Event Name', outcome.event),
+                                 ('Extra Vars', outcome.extra_vars),
+                                 ('Payload', outcome.payload)):
+                if error := check_jinja_syntax(value):
+                    raise ValidationError(f"Event {outcome.event}, {label}: "
+                                          f"Jinja syntax error: {error}")
         super().on_model_change(form, model, is_created)
 
     def is_accessible(self):

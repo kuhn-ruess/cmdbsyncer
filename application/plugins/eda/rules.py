@@ -1,15 +1,22 @@
 """
 Rule engine of Event Driven Ansible: which events a host sends
 """
+import functools
 import re
 
 import yaml
 
 from application.helpers.get_account import get_account_variable, mask_account_secrets
 from application.modules.rule.rule import Rule
-from application.helpers.syncer_jinja import render_jinja
+from application.helpers.syncer_jinja import check_jinja_syntax, render_jinja
 
 from .models import DEFAULT_RESEND_HOURS
+
+
+@functools.lru_cache(maxsize=256)
+def _syntax_error(template):
+    """check_jinja_syntax, once per template instead of once per host."""
+    return check_jinja_syntax(template)
 
 
 def render_extra_vars(template, attributes):
@@ -21,6 +28,10 @@ def render_extra_vars(template, attributes):
     """
     if not (template or '').strip():
         return {}
+    # A template that does not compile renders to nothing, which would
+    # go out as an empty event
+    if error := _syntax_error(template):
+        raise ValueError(f"Jinja syntax error: {error}")
     # Newlines are what separates the YAML lines, so they have to stay
     rendered = render_jinja(template, replace_newlines=False, _ctx=attributes)
     try:

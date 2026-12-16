@@ -280,5 +280,41 @@ class TestEdaOwnPayload(unittest.TestCase):
         self.assertIn('OWN_PAYLOAD_OK', result.stdout)
 
 
+BROKEN_JINJA = LOGIN + r"""
+from unittest.mock import Mock
+from application.models.account import Account
+from application.models.host import Host
+from application.plugins.eda.models import EdaEventAction, EdaEventLog, EdaEventRule
+from application.plugins.eda.sender import EdaSender
+
+account = Account(name='eda', type='eda', enabled=True, address='https://eda.example.com')
+account.set_password('tok')
+account.save()
+EdaEventRule(name='Deploy', condition_typ='anyway', enabled=True, outcomes=[
+    EdaEventAction(event='deploy', payload='action: deploy\ngroup: "{{ tenant }"'),
+]).save()
+Host.get_host('srv01').save()
+
+sender = EdaSender('eda')
+sender.inner_request = Mock(return_value=Mock(status_code=200, text='ok'))
+eq(sender.send_events()['failed'], 1, 'failed events')
+eq(sender.inner_request.called, False, 'request with the broken payload')
+eq('syntax' in EdaEventLog.objects.get(hostname='srv01').response, True,
+   'reason in the history')
+print('BROKEN_JINJA_OK')
+"""
+
+
+@unittest.skipUnless(HAVE_MONGOMOCK, SKIP_REASON)
+class TestEdaBrokenJinja(unittest.TestCase):
+    """A payload whose Jinja does not compile is not sent empty"""
+
+    def test_syntax_error_fails_the_event(self):
+        """The event fails with the reason instead of going out as {}."""
+        result = run_against_app(BROKEN_JINJA, 'False')
+        self.assertEqual(result.returncode, 0, f"{result.stdout}\n{result.stderr}")
+        self.assertIn('BROKEN_JINJA_OK', result.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()
