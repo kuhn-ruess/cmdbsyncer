@@ -52,6 +52,8 @@ class EdaSender(Plugin):
         self.actions = EdaEventRuleEngine()
         self.actions.rules = EdaEventRule.objects(enabled=True).order_by('sort_field')
         self.counts = {'sent': 0, 'failed': 0, 'skipped': 0}
+        # Send also what went out within its resend time
+        self.force = False
         self.run_started = datetime.now()
         self.last_response = None
 
@@ -149,7 +151,7 @@ class EdaSender(Plugin):
     def handle_event(self, hostname, event):
         """Send one event unless it was sent recently, and log it."""
         state = None if self.dry_run else self.track_match(hostname, event)
-        if self.recently_sent(hostname, event):
+        if not self.force and self.recently_sent(hostname, event):
             self.counts['skipped'] += 1
             return
         payload = build_payload(hostname, event)
