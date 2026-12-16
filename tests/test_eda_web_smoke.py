@@ -238,12 +238,20 @@ check(form, 302, method='post', data={
         'checkmk_automation_secret: "{{ACCOUNT:cmk:password}}"\n'
         'checkmk_server_url: "{{ACCOUNT:cmk:address}}"\n'
         'cmk_register_hostname: "{{ HOSTNAME }}"\n'
+        'cmk_register_tls_server: "{{ cmk_site_address(cmk__site) }}"\n'
         "cmk_register_tls: {{ 'TLS is not' in cmk_svc__check_mk_agent_output }}\n"
         "cmk_register_bakery: {{ 'updater is not' in cmk_svc__check_mk_agent_output }}\n"),
     'outcomes-0-resend_after_hours': '24',
 })
+from application.plugins.checkmk.models import CheckmkSettings, CheckmkSite
+settings = CheckmkSettings(name='default').save()
+for site_name, server, enabled in (('remote1', 'mon01.example.com', True),
+                                   ('remote1', 'mon-old.example.com', False)):
+    CheckmkSite(name=site_name, server_address=server, settings_master=settings,
+                enabled=enabled).save()
 host = Host.get_host('srv01')
 host.update_inventory('cmk_svc', {'check_mk_agent_output': 'TLS is not activated'})
+host.update_inventory('cmk', {'site': 'remote1'})
 host.save()
 
 sender = EdaSender('eda')
@@ -252,6 +260,7 @@ eq(sender.send_events()['sent'], 1, 'events sent')
 eq(sender.inner_request.call_args.kwargs['json'], {
     'action': 'deploy', 'checkmk_automation_secret': 'cmk-secret',
     'checkmk_server_url': 'https://cmk.example.com', 'cmk_register_hostname': 'srv01',
+    'cmk_register_tls_server': 'mon01.example.com',
     'cmk_register_tls': True, 'cmk_register_bakery': False}, 'sent payload')
 logged = json.loads(EdaEventLog.objects.get(hostname='srv01').payload)
 eq(logged['checkmk_automation_secret'], '********', 'secret in the history')
