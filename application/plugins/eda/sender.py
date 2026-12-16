@@ -18,14 +18,17 @@ from .rules import EdaEventRuleEngine
 RESPONSE_EXCERPT = 500
 
 
-def build_payload(hostname, event):
-    """The JSON body of one event, as the rulebook sees it in event.payload."""
+def build_payload(hostname, event, shown=False):
+    """
+    The JSON body of one event, as the rulebook sees it in event.payload.
+    `shown` gives the copy for the history, secrets masked.
+    """
     payload = {
         'source': 'cmdbsyncer',
         'event': event['event'],
         'hostname': hostname,
         'rule': event['rule_name'],
-        'vars': event['vars'],
+        'vars': event.get('shown_vars', event['vars']) if shown else event['vars'],
         'timestamp': datetime.now().astimezone().isoformat(timespec='seconds'),
     }
     # YAML gives dates and the like, the request wants plain JSON
@@ -146,9 +149,10 @@ class EdaSender(Plugin):
             self.counts['skipped'] += 1
             return
         payload = build_payload(hostname, event)
+        shown = build_payload(hostname, event, shown=True)
         if self.dry_run:
             print(f" {CC.OKBLUE}*{CC.ENDC} {hostname}: would send "
-                  f"{json.dumps(payload)}")
+                  f"{json.dumps(shown)}")
             return
         if event['error']:
             ok, status, answer = False, None, event['error']
@@ -160,7 +164,7 @@ class EdaSender(Plugin):
             rule_name=event['rule_name'],
             hostname=hostname,
             event=event['event'],
-            payload=json.dumps(payload),
+            payload=json.dumps(shown),
             sent_at=datetime.now(),
             status='success' if ok else 'failure',
             http_status=status,
