@@ -170,5 +170,46 @@ class TestEdaFlow(unittest.TestCase):
         self.assertIn('EDA_FLOW_OK', result.stdout)
 
 
+RULE_SECRET = LOGIN + r'''
+import json
+from unittest.mock import Mock
+from application.models.account import Account
+from application.models.host import Host
+from application.plugins.eda.models import EdaEventAction, EdaEventLog, EdaEventRule
+from application.plugins.eda.sender import EdaSender
+
+for name, secret in (('eda', 'tok'), ('cmk', 'cmk-secret')):
+    account = Account(name=name, type='eda', enabled=True,
+                      address='https://' + name + '.example.com/hook')
+    account.set_password(secret)
+    account.save()
+EdaEventRule(name='Deploy', condition_typ='anyway', enabled=True, outcomes=[
+    EdaEventAction(event='deploy',
+                   extra_vars='secret: "{{ACCOUNT:cmk:password}}"\nhost: "{{ HOSTNAME }}"'),
+]).save()
+Host.get_host('srv01').save()
+
+sender = EdaSender('eda')
+sender.inner_request = Mock(return_value=Mock(status_code=200, text='ok'))
+eq(sender.send_events()['sent'], 1, 'events sent')
+eq(sender.inner_request.call_args.kwargs['json']['vars'],
+   {'secret': 'cmk-secret', 'host': 'srv01'}, 'sent vars')
+logged = json.loads(EdaEventLog.objects.get(hostname='srv01').payload)
+eq(logged['vars'], {'secret': '********', 'host': 'srv01'}, 'vars in the history')
+print('RULE_SECRET_OK')
+'''
+
+
+@unittest.skipUnless(HAVE_MONGOMOCK, SKIP_REASON)
+class TestEdaRuleSecret(unittest.TestCase):
+    """Account secrets in a rule reach the event, not the history"""
+
+    def test_history_masks_account_secret(self):
+        """The event carries the password, the history the placeholder."""
+        result = run_against_app(RULE_SECRET, 'False')
+        self.assertEqual(result.returncode, 0, f"{result.stdout}\n{result.stderr}")
+        self.assertIn('RULE_SECRET_OK', result.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()

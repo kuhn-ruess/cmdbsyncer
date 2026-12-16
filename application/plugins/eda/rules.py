@@ -5,7 +5,7 @@ import re
 
 import yaml
 
-from application.helpers.get_account import get_account_variable
+from application.helpers.get_account import get_account_variable, mask_account_secrets
 from application.modules.rule.rule import Rule
 from application.helpers.syncer_jinja import render_jinja
 
@@ -32,6 +32,20 @@ def render_extra_vars(template, attributes):
     if not isinstance(data, dict):
         raise ValueError("Extra vars must be YAML key: value pairs")
     return data
+
+
+def render_masked(template, attributes):
+    """
+    (real, shown) of an outcome YAML: `real` is sent, `shown` goes to the
+    history and the dry run, with the secrets of {{ACCOUNT:...}}
+    references masked.
+    """
+    real = render_extra_vars(template, attributes)
+    if 'ACCOUNT:' not in (template or ''):
+        return real, real
+    with mask_account_secrets():
+        shown = render_extra_vars(template, attributes)
+    return real, shown
 
 
 _ACCOUNT_MACRO = re.compile(r'\{\{\s*ACCOUNT:[^}]+\}\}')
@@ -89,10 +103,12 @@ class EdaEventRuleEngine(Rule):
                 'event': event_name,
                 'resend_after_hours': resend_hours(outcome.get('resend_after_hours')),
                 'vars': {},
+                'shown_vars': {},
                 'error': None,
             }
             try:
-                entry['vars'] = render_extra_vars(outcome.get('extra_vars'), self.attributes)
+                entry['vars'], entry['shown_vars'] = render_masked(
+                    outcome.get('extra_vars'), self.attributes)
             except ValueError as exc:
                 entry['error'] = str(exc)
             events.append(entry)
