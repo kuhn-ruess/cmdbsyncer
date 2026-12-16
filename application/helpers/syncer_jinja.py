@@ -62,6 +62,30 @@ def _cmk_password(name):
     return password_ident(name)
 
 
+def _cmk_site_address(name):
+    """
+    Server Address of the Checkmk site ``name`` from Site Management.
+    Enabled entries come first. A name on several servers is ambiguous:
+    that gives an empty string and an error in the log, like an unknown
+    name. Lazily imported to avoid circular imports.
+    """
+    from application.plugins.checkmk.models import CheckmkSite
+
+    if not name or isinstance(name, jinja2.Undefined):
+        return ''
+    sites = CheckmkSite.objects(name=str(name).strip()).only('server_address', 'enabled')
+    addresses = {site.server_address for site in sites if site.enabled} \
+        or {site.server_address for site in sites}
+    if len(addresses) == 1:
+        return addresses.pop()
+    if addresses:
+        logger.error(f"cmk_site_address({name!r}): site on several servers: "
+                     f"{', '.join(sorted(addresses))}")
+    else:
+        logger.error(f"cmk_site_address({name!r}): no such site in Site Management")
+    return ''
+
+
 @jinja2.pass_context
 def _secret(context, key):
     """
@@ -274,6 +298,7 @@ _GLOBALS = {
     'cmk_cleanup_tag_id': _cmk_cleanup_tag_id,
     'cmk_cleanup_hostname': _cmk_cleanup_hostname,
     'cmk_password': _cmk_password,
+    'cmk_site_address': _cmk_site_address,
     'secret': _secret,
     'secret_value': _secret_value,
     'lookup': _lookup,
