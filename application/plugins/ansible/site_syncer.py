@@ -119,6 +119,7 @@ class SyncSites(Plugin):
             'cmk_pre_update_success_field': (settings.pre_update_success_field or "").strip(),
             'cmk_pre_update_success_value': (settings.pre_update_success_value or "").strip(),
             'cmk_pre_update_timeout': settings.pre_update_timeout or 600,
+            'cmk_pre_update_continue_on_failure': bool(settings.pre_update_continue_on_failure),
         }
 
     @staticmethod

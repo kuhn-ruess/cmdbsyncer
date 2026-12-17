@@ -868,6 +868,8 @@ class CheckmkSettings(db.Document):
     pre_update_success_field = db.StringField()
     pre_update_success_value = db.StringField()
     pre_update_timeout = db.IntField(default=600)
+    # A failed call is only reported, the update goes on
+    pre_update_continue_on_failure = db.BooleanField(default=False)
 
     webserver_certificate = db.StringField()
     webserver_certificate_private_key = db.StringField()

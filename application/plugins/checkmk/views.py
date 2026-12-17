@@ -1976,7 +1976,8 @@ class CheckmkSettingsView(DefaultModelView):
                     'the playbook POSTs the body to the URL, from the Syncer '
                     'host. The update of that server goes on only after HTTP 2xx '
                     'and, when set, the success field of the JSON answer having '
-                    'the success value; otherwise it stops before the downtime. '
+                    'the success value; otherwise it stops before the downtime, '
+                    'or with Continue on Failure only reports it and goes on. '
                     'The body may use {{ SERVER }}, {{ SITE }}, {{ CMK_VERSION }}, '
                     '{{ CMK_EDITION }} and the Ansible custom variables of the site.',
                     [rules.Field('pre_update_url'),
@@ -1988,7 +1989,8 @@ class CheckmkSettingsView(DefaultModelView):
                      rules.HTML("</div><div class='col'>"),
                      rules.Field('pre_update_success_value'),
                      rules.HTML("</div></div>"),
-                     rules.Field('pre_update_timeout')]),
+                     rules.Field('pre_update_timeout'),
+                     rules.Field('pre_update_continue_on_failure')]),
             section('5', 'aux', 'Automatic Download & Certificates',
                     'Optional: subscription creds and proxy for '
                     'auto-version-download and paths to webserver certs for '
