@@ -10,6 +10,7 @@ from mongoengine.errors import DoesNotExist
 from application import log
 from .cmk2 import cli_cmk, CmkException
 from . import asset_source  # noqa: F401  registers the asset compare source
+from . import discovery_cli  # noqa: F401  registers checkmk discover_hosts
 from application.helpers.cron import register_cronjob, register_import
 from application.helpers.run_lock import exclusive_per_account
 from application.helpers.task_status import task_failed
@@ -1072,6 +1073,7 @@ register_cronjob('Checkmk: Export Groups', export_groups)
 register_cronjob('Checkmk: Export BI Rules', export_bi_rules)
 register_cronjob('Checkmk: Export BI Aggregations', export_bi_aggregations)
 register_cronjob('Checkmk: Inventorize', inventorize_hosts)
+register_cronjob('Checkmk: Service Discovery', discovery_cli.discover_hosts)
 register_cronjob('Checkmk: Activate Changes', activate_changes)
 register_cronjob('Checkmk: Bake and Sign Agents', bake_and_sign_agents)
 register_cronjob('Checkmk: Export Users', export_users)

@@ -14,6 +14,7 @@ from .models import (
     CheckmkBiRule,
     CheckmkDCDRule,
     CheckmkDowntimeRule,
+    CheckmkDiscoveryRule,
     CheckmkServiceLabelRule,
     CheckmkFilterRule,
     CheckmkFolderPool,
@@ -37,6 +38,7 @@ from .user_models import (
 from .ldap_models import CheckmkLdapConnection
 from .ldap_views import CheckmkLdapConnectionView
 
+from .discovery_views import CheckmkDiscoveryRuleView
 from .views import (
     CheckmkBiRuleView,
     CheckmkCacheView,
@@ -232,6 +234,13 @@ def register_admin_views(admin):
         category="Checkmk",
         menu_icon_type='fa',
         menu_icon_value='fa-tags',
+    ))
+    add(objects, CheckmkDiscoveryRuleView(
+        CheckmkDiscoveryRule,
+        name="Service Discovery",
+        category="Checkmk",
+        menu_icon_type='fa',
+        menu_icon_value='fa-search-plus',
     ))
     add(objects, CheckmkNotificationRuleView(
         CheckmkNotificationRule,

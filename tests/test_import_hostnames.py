@@ -324,6 +324,8 @@ class EveryImporterUsesTheHelperTest(unittest.TestCase):
         'application/plugins/jdisc/jdisc.py',
         # Checkmk 1.x Web API importer, it carries no attributes to rewrite with
         'application/plugins/checkmk/import_v1.py',
+        # Service discovery only reads hosts, create=False
+        'application/plugins/checkmk/service_discovery.py',
     }
     # The parent rewrite of ServiceNow child tables names an existing host
     OWN_REWRITE = {'application/plugins/servicenow/syncer.py'}

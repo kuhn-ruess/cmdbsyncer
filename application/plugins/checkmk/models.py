@@ -1227,6 +1227,36 @@ class CheckmkDowntimeRule(ListSourceMixin, db.Document):
         'strict': False
     }
 #.
+#   .-- Checkmk Service Discovery
+
+class CheckmkDiscoveryOutcome(db.EmbeddedDocument):
+    """
+    What the service discovery of a matching host may change
+    """
+    add_new_services = db.BooleanField(default=True)
+    remove_vanished_services = db.BooleanField(default=False)
+    update_host_labels = db.BooleanField(default=True)
+
+    meta = {
+        'strict': False
+    }
+
+
+class CheckmkDiscoveryRule(db.Document):
+    """
+    Service Discovery Rule: the hosts checkmk discover_hosts discovers
+    """
+    name = db.StringField(required=True, unique=True)
+    documentation = db.StringField()
+
+    condition_typ, conditions, render_full_conditions = condition_fields()
+
+    outcomes, render_discovery_outcomes = outcome_fields('CheckmkDiscoveryOutcome')
+    last_match, enabled, sort_field = rule_state_fields()
+    meta = {
+        'strict': False
+    }
+#.
 #   .-- Checkmk Service Labels
 
 class ServiceLabelOutcome(db.EmbeddedDocument):

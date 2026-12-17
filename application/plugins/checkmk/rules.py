@@ -170,6 +170,7 @@ def parse_folder_options_debug(extra_folder_options):
     return mapping, None
 
 
+
 class CheckmkRulesetRule(Rule):
     """
     Rule to create Rulesets in Checkmk
@@ -697,3 +698,31 @@ def with_host_folder(db_host, attributes):
     """
     folder = host_folder(host_folder_engine(), db_host, attributes)
     return dict(attributes, HOST_FOLDER=folder)
+
+
+class CheckmkDiscoveryRuleEngine(Rule):
+    """
+    The bulk discovery options of the Service Discovery rules a host
+    matches, sorted, under ``service_discovery``
+    """
+
+    name = "Checkmk -> Service Discovery"
+
+    def add_outcomes(self, rule, rule_outcomes, outcomes):
+        """Collect the options of every outcome of a matching rule"""
+        options = set(outcomes.get('service_discovery') or ())
+        for outcome in rule_outcomes:
+            for option in ('add_new_services', 'remove_vanished_services',
+                           'update_host_labels'):
+                if outcome.get(option):
+                    options.add(DISCOVERY_OPTIONS[option])
+        outcomes['service_discovery'] = tuple(sorted(options))
+        return outcomes
+
+
+# Field of a Service Discovery outcome -> option of the bulk discovery
+DISCOVERY_OPTIONS = {
+    'add_new_services': 'monitor_undecided_services',
+    'remove_vanished_services': 'remove_vanished_services',
+    'update_host_labels': 'update_host_labels',
+}
