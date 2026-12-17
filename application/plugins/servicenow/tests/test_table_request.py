@@ -5,6 +5,8 @@ Unit tests for the ServiceNow Table API request
 import unittest
 from unittest.mock import Mock, patch
 
+import jinja2
+
 import application.plugins.servicenow.syncer as snow
 from application.plugins.servicenow.syncer import (ServiceNowError, SyncServiceNow,
                                                   parse_inventorize_tables, record_relations)
@@ -296,6 +298,44 @@ class TestImportHosts(unittest.TestCase):
         instance.get_table = lambda table, query=None, fields=None, **_: read.append(table) or []
         instance.import_hosts()
         self.assertEqual(read, ['cmdb_ci_unix_server', 'cmdb_ci_db_instance'])
+
+    @staticmethod
+    def _import_record(record, **config):
+        """
+        The labels import_hosts stores per hostname, read from an
+        instance that answers with the asked fields only
+        """
+        instance = syncer(tables='cmdb_ci', name='SNOW', **config)
+        instance.log_details = []
+        instance.read_page = lambda table, params: [
+            {key: record[key] for key in snow.split_tables(params['sysparm_fields'])}
+        ] if params.get('sysparm_offset', 0) == 0 else []
+        stored = {}
+
+        def get_host(name, create=True):  # pylint: disable=unused-argument
+            host = Mock(name=name, **{'set_account.return_value': True})
+            host.update_host.side_effect = lambda labels: stored.__setitem__(name, labels)
+            return host
+
+        def rewrite(old_name, template, attributes):
+            return jinja2.Template(template).render(HOSTNAME=old_name, **attributes)
+
+        with patch.object(snow.Host, 'get_host', create=True, side_effect=get_host), \
+             patch.object(snow.Host, 'rewrite_hostname', create=True, side_effect=rewrite):
+            instance.import_hosts()
+        return stored
+
+    def test_fields_naming_the_host_are_read_without_being_listed(self):
+        # Without the hostname field, or a field the rewrite reads, every
+        # record came back nameless and the import skipped them all
+        record = {'name': 'srv01', 'fqdn': 'srv01.example.com', 'location': 'R1'}
+        self.assertEqual(
+            self._import_record(record, hostname_field='fqdn', sysparm_fields='name, location'),
+            {'srv01.example.com': {'name': 'srv01', 'location': 'R1'}})
+        self.assertEqual(
+            self._import_record(record, hostname_field='fqdn', sysparm_fields='fqdn,location',
+                                rewrite_hostname='{{ name }}.example.org'),
+            {'srv01.example.org': {'fqdn': 'srv01.example.com', 'location': 'R1'}})
 
 
 class TestQueryTable(unittest.TestCase):

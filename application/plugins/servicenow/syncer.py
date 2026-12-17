@@ -9,9 +9,11 @@ from rich.progress import Progress, SpinnerColumn, TimeElapsedColumn
 
 from application.helpers.import_hostnames import import_hostnames, update_import_host
 from application.helpers.inventory import run_inventory
+from application.helpers.syncer_jinja import global_names
 from application.models.host import Host
 from application.modules.debug import ColorCodes as CC
 from application.modules.plugin import Plugin
+from application.modules.rule.list_source import template_variables
 
 
 class ServiceNowError(Exception):
@@ -1002,6 +1004,26 @@ class SyncServiceNow(Plugin):
 
 #.
 #   .-- Import hosts
+    def _import_fields(self):
+        """
+        The field list the import asks for and the fields it asks for
+        only to name the host. A field list without the hostname field,
+        or without a field the hostname rewrite reads, would leave the
+        records without their name and the import would skip them, so
+        those fields are added; they become labels only when the list
+        names them. (None, ()) keeps the account's own list.
+        """
+        asked = split_tables(self.config.get('sysparm_fields'))
+        if not asked:
+            return None, ()
+        rewrite = template_variables(self.config.get('rewrite_hostname') or '')
+        needed = [self.config.get('hostname_field') or 'name'] + sorted(
+            rewrite - global_names() - {'HOSTNAME'})
+        unlisted = tuple(dict.fromkeys(x for x in needed if x not in asked))
+        if not unlisted:
+            return None, ()
+        return ','.join(asked + list(unlisted)), unlisted
+
     def import_hosts(self):
         """
         Import objects from ServiceNow tables into the Syncer
@@ -1010,15 +1032,18 @@ class SyncServiceNow(Plugin):
         if not tables:
             raise ServiceNowError("The account has no table in 'tables'")
 
+        fields, unlisted = self._import_fields()
         for table in tables:
             print(f"{CC.OKGREEN} -- {CC.ENDC}ServiceNow: Processing table {table}")
             count = 0
             unnamed = 0
 
-            for record in self.get_table(table):
+            for record in self.get_table(table, fields=fields):
                 labels = self.flatten_record(record)
 
                 hostnames = self.record_hostnames(labels)
+                for key in unlisted:
+                    labels.pop(key, None)
                 if not hostnames:
                     unnamed += 1
                     continue
