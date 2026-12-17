@@ -1,0 +1,44 @@
+{# The hostname list form of Checkmk > Data Quality > Compare Host List,
+   also opened from the host list with the selected hosts filled in. #}
+{% macro hostlist_form(action_url, accounts, selected_account='', prefill='') %}
+<form method="POST" action="{{ action_url }}" enctype="multipart/form-data"
+      class="card app-card mb-4">
+    <div class="card-body">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+        <div class="form-group">
+            <label for="account">Checkmk account</label>
+            <select class="form-control" id="account" name="account" required>
+                <option value="">— select account —</option>
+                {% for account in accounts %}
+                <option value="{{ account }}"
+                        {% if account == selected_account or accounts | length == 1 %}selected{% endif %}>
+                    {{ account }}
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="hostnames_text">Paste hostnames</label>
+            <textarea class="form-control" id="hostnames_text" name="hostnames_text"
+                      rows="6" placeholder="one per line, or comma-separated">{{ prefill }}</textarea>
+            <small class="form-text text-muted">
+                Paste hostnames here — one per line or separated by commas.
+            </small>
+        </div>
+        <div class="form-group">
+            <label for="csv_file">…or upload a CSV</label>
+            <input type="file" class="form-control-file" id="csv_file"
+                   name="csv_file" accept=".csv,text/csv"/>
+            <small class="form-text text-muted">
+                A header column named <code>hostname</code>, <code>host</code>
+                or <code>name</code> is used automatically; otherwise the
+                first column is taken. The pasted text takes precedence if
+                both are filled.
+            </small>
+        </div>
+        <button type="submit" class="btn btn-primary">
+            <i class="fa fa-search"></i> Run check
+        </button>
+    </div>
+</form>
+{% endmacro %}

@@ -12,6 +12,7 @@ import csv
 import io
 import json
 from functools import partial
+from urllib.parse import urlsplit
 from flask_login import current_user
 from flask import (abort, flash, jsonify, request, redirect, url_for, render_template,
                    Response)
@@ -822,6 +823,17 @@ def _safe_return_to(candidate, fallback_endpoint='.index_view'):
     if not candidate.startswith('/'):
         return url_for(fallback_endpoint)
     return candidate
+
+
+def _referrer_path():
+    """
+    The referrer as a relative path with its query (the filters of the
+    list), when it is this server; None otherwise.
+    """
+    referrer = urlsplit(request.referrer or '')
+    if referrer.netloc != request.host:
+        return None
+    return referrer.path + (f'?{referrer.query}' if referrer.query else '')
 
 
 def _render_copy_as_new_form(view, label):
@@ -2755,6 +2767,10 @@ Impact Chain.
         super().__init__(model, **kwargs)
 
     def is_action_allowed(self, name):
+        if name == 'checkmk_data_quality':
+            # Writes nothing, so a read-only user with the right gets it too
+            return current_user.has_right('checkmk') \
+                or current_user.has_right('checkmk_data_quality')
         if (name in self._CMDB_ONLY_ACTIONS
                 and not app.config.get('CMDB_MODE')):
             return False
@@ -3111,6 +3127,24 @@ Impact Chain.
             id__in=list(_scope_hosts_to_user(Host.objects(id__in=ids)).scalar('id')))
         flash(f'Shadow source data removed from {cleared} host(s).', 'success')
         return redirect(request.referrer or url_for('.index_view'))
+
+    @action('checkmk_data_quality', 'Checkmk Data Quality', None)
+    def action_checkmk_data_quality(self, ids):
+        """
+        Open the Checkmk Data Quality check with the selected hosts filled
+        in: whether they exist in Checkmk, their host state and the state
+        of their Check_MK service.
+        """
+        if not self.is_action_allowed('checkmk_data_quality'):
+            abort(403)
+        # pylint: disable-next=import-outside-toplevel
+        from application.plugins.checkmk.views import data_quality_accounts
+        hostnames = sorted(_scope_hosts_to_user(
+            Host.objects(id__in=ids)).scalar('hostname'))
+        return self.render('admin/checkmk_data_quality_hosts.html',
+                           hostnames=hostnames,
+                           accounts=data_quality_accounts(),
+                           return_to=_safe_return_to(_referrer_path()))
 
     @action('set_account', 'Set Account', None)
     def action_set_account(self, ids):

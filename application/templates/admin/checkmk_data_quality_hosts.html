@@ -1,0 +1,21 @@
+{% extends 'admin/master.html' %}
+{% from 'admin/_checkmk_dq_hostlist_form.html' import hostlist_form %}
+{% block body %}
+<div class="container mt-4">
+    <h2>Checkmk Data Quality</h2>
+    <p class="text-muted">
+        Checks the {{ hostnames | length }} selected host(s) in Checkmk:
+        whether they exist there, their host state, the state of their
+        <code>Check_MK</code> service and their contact groups.
+        Checking changes nothing in Checkmk.
+    </p>
+    {% if not accounts %}
+    <div class="alert alert-warning">
+        No enabled Checkmk (cmkv2) account found. Create one first.
+    </div>
+    {% endif %}
+    {{ hostlist_form(url_for('checkmk_data_quality.index'), accounts,
+                     prefill=hostnames | join('\n')) }}
+    <a href="{{ return_to }}" class="btn btn-secondary">Back to the list</a>
+</div>
+{% endblock %}

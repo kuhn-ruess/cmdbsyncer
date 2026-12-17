@@ -3806,6 +3806,18 @@ class CheckmkFolderView(BaseView):
             docu_link=docu_links['cmk_folders'])
 
 
+def data_quality_accounts():
+    """
+    Enabled Checkmk (cmkv2) accounts the current user may check:
+    an account-restricted user only gets their own.
+    """
+    scope = current_user.account_scope() \
+        if current_user.is_authenticated else None
+    return [a.name for a in
+            Account.objects(enabled=True, type='cmkv2').order_by('name')
+            if scope is None or a.name in scope]
+
+
 class _DataQualityAccess:  # pylint: disable=too-few-public-methods
     """
     Who may open the Checkmk data quality pages, and which accounts they
@@ -3822,15 +3834,8 @@ class _DataQualityAccess:  # pylint: disable=too-few-public-methods
 
     @staticmethod
     def _accounts():
-        """
-        Enabled Checkmk (cmkv2) accounts the current user may check:
-        an account-restricted user only gets their own.
-        """
-        scope = current_user.account_scope() \
-            if current_user.is_authenticated else None
-        return [a.name for a in
-                Account.objects(enabled=True, type='cmkv2').order_by('name')
-                if scope is None or a.name in scope]
+        """ The accounts the current user may check """
+        return data_quality_accounts()
 
 
 class CheckmkDataQualityView(_DataQualityAccess, BaseView):

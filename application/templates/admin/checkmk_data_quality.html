@@ -1,4 +1,5 @@
 {% extends 'admin/master.html' %}
+{% from 'admin/_checkmk_dq_hostlist_form.html' import hostlist_form %}
 
 {# Template checkboxes with type-to-filter, used by both create forms. #}
 {% macro template_picker() %}
@@ -189,46 +190,7 @@
         </div>
     </form>
     {% else %}
-    <form method="POST" action="{{ url_for('.index') }}" enctype="multipart/form-data"
-          class="card app-card mb-4">
-        <div class="card-body">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-            <div class="form-group">
-                <label for="account">Checkmk account</label>
-                <select class="form-control" id="account" name="account" required>
-                    <option value="">— select account —</option>
-                    {% for account in accounts %}
-                    <option value="{{ account }}"
-                            {% if account == selected_account %}selected{% endif %}>
-                        {{ account }}
-                    </option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div class="form-group">
-                <label for="hostnames_text">Paste hostnames</label>
-                <textarea class="form-control" id="hostnames_text" name="hostnames_text"
-                          rows="6" placeholder="one per line, or comma-separated"></textarea>
-                <small class="form-text text-muted">
-                    Paste hostnames here — one per line or separated by commas.
-                </small>
-            </div>
-            <div class="form-group">
-                <label for="csv_file">…or upload a CSV</label>
-                <input type="file" class="form-control-file" id="csv_file"
-                       name="csv_file" accept=".csv,text/csv"/>
-                <small class="form-text text-muted">
-                    A header column named <code>hostname</code>, <code>host</code>
-                    or <code>name</code> is used automatically; otherwise the
-                    first column is taken. The pasted text takes precedence if
-                    both are filled.
-                </small>
-            </div>
-            <button type="submit" class="btn btn-primary">
-                <i class="fa fa-search"></i> Run check
-            </button>
-        </div>
-    </form>
+    {{ hostlist_form(url_for('.index'), accounts, selected_account) }}
 
     {% endif %}
 
