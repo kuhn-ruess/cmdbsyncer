@@ -128,8 +128,7 @@ class TestDebugOutcomes(unittest.TestCase):
         self.assertEqual(result['outcomes'], {'hits': ['r1', 'r2']})
         # Each line only shows what that rule added, not the whole sum.
         self.assertEqual(result['rules'][0]['outcome'], {'hits': ['r1']})
-        self.assertEqual(result['rules'][1]['outcome'],
-                         {'hits': ['r1', 'r2']})
+        self.assertEqual(result['rules'][1]['outcome'], {'hits': ['r2']})
 
     @staticmethod
     def _conditional_rule_doc(name, condition_typ, conditions):

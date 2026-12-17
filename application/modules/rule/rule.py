@@ -127,6 +127,10 @@ def outcome_delta(before, after):
                 continue
             if not value and old is _MISSING:
                 continue
+            # A list the rule appended to: only the new entries are its own
+            if (isinstance(old, list) and isinstance(value, list)
+                    and value[:len(old)] == old):
+                value = value[len(old):]
             delta[key] = value
         return debug_copy(delta)
     if isinstance(before, list) and isinstance(after, list):
