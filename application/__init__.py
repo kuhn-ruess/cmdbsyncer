@@ -501,6 +501,10 @@ if not CLI_MODE:
     from application.helpers.page_title import page_title
     app.add_template_global(page_title)
 
+    # pylint: disable-next=import-outside-toplevel
+    from application.helpers.json_highlight import json_highlight
+    app.add_template_filter(json_highlight)
+
     @app.template_filter('localtime')
     def _localtime(value, fmt='%Y-%m-%d %H:%M:%S'):
         """
