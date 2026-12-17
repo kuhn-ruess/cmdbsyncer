@@ -238,6 +238,12 @@ pre.syncer-code {
     font-size: 0.85em;
 }
 
+/* JSON colors of json_highlight, every theme sets its own --json-* */
+pre.syncer-code .json-key     { color: var(--json-key, #0b5394); }
+pre.syncer-code .json-string  { color: var(--json-string, #2e7d32); }
+pre.syncer-code .json-number  { color: var(--json-number, #b15300); }
+pre.syncer-code .json-literal { color: var(--json-literal, #8e24aa); }
+
 /* Card + hero layout shared by public (base.html) and admin
    (admin/master.html) pages. base.html carries its own copy in a later
    <style> block so public pages are unaffected; admin pages — which extend

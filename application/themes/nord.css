@@ -291,6 +291,10 @@ pre.syncer-code {
     --surface-text:    #eceff4;
     --surface-muted:   #d8dee9;
     --debug-key:     #88c0d0;
+    --json-key:     #88c0d0;
+    --json-string:  #a3be8c;
+    --json-number:  #b48ead;
+    --json-literal: #d08770;
     --chip-on-fg:    #88c0d0;
     --chip-on-bg:    #3b4a5a;
     --debug-row-hit: #3a4f3e;

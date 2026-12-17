@@ -425,7 +425,17 @@
           <span class="muted">Actions that will fire for this host</span>
         </div>
         <div class="debug-card-body">
-          {% if outcomes is mapping %}
+          {% if outcomes is mapping and mode == 'eda_host' %}
+            {# Event payloads are JSON, the error of a broken event a text #}
+            <div class="debug-kv">
+              {% for k, v in outcomes.items() %}
+                <div class="debug-kv-row">
+                  <span class="k">{{ k }}</span>
+                  <span class="v">{{ v|json_highlight if v is mapping else v }}</span>
+                </div>
+              {% endfor %}
+            </div>
+          {% elif outcomes is mapping %}
             {{ render_kv(outcomes) }}
           {% elif outcomes %}
             <pre class="mb-0">{{ outcomes }}</pre>

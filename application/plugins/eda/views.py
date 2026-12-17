@@ -14,6 +14,7 @@ from wtforms import HiddenField, StringField, TextAreaField
 from wtforms.validators import ValidationError
 
 from application.helpers.get_account import mask_account_secrets
+from application.helpers.json_highlight import json_highlight
 from application.helpers.syncer_jinja import check_jinja_syntax
 from application.models.account import Account
 from application.modules.rule.views import (
@@ -184,13 +185,8 @@ def _format_pre(_v, _c, m, p):
 
 
 def _format_payload(_v, _c, m, p):
-    """The JSON of an event, indented."""
-    value = getattr(m, p, None) or ''
-    try:
-        value = json.dumps(json.loads(value), indent=2)
-    except ValueError:
-        pass
-    return Markup(f'<pre class="syncer-code">{escape(value)}</pre>')
+    """The JSON of an event, indented and colored."""
+    return json_highlight(getattr(m, p, None) or '')
 
 
 def _format_date(_v, _c, m, p):
