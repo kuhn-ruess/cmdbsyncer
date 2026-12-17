@@ -502,7 +502,7 @@ if not CLI_MODE:
     app.add_template_global(page_title)
 
     # pylint: disable-next=import-outside-toplevel
-    from application.helpers.json_highlight import json_highlight
+    from application.helpers.code_highlight import json_highlight
     app.add_template_filter(json_highlight)
 
     @app.template_filter('localtime')

@@ -285,10 +285,12 @@ pre.syncer-code {
     --surface-text:    #f8f8f2;
     --surface-muted:   #6272a4;
     --debug-key:     #8be9fd;
-    --json-key:     #8be9fd;
-    --json-string:  #f1fa8c;
-    --json-number:  #bd93f9;
-    --json-literal: #ff79c6;
+    --hl-key:       #8be9fd;
+    --hl-string:    #f1fa8c;
+    --hl-number:    #bd93f9;
+    --hl-literal:   #ff79c6;
+    --hl-jinja:     #ffb86c;
+    --hl-comment:   #6272a4;
     --chip-on-fg:    #bd93f9;
     --chip-on-bg:    #3b3552;
     --debug-row-hit: #2d4438;
