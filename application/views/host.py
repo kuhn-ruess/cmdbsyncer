@@ -42,6 +42,7 @@ from application.plugins.ansible.models import AnsibleProject
 from application.plugins.idoit import get_idoit_debug_data as idoit_host_debug
 from application.plugins.vmware import get_vmware_debug_data as vmware_host_debug
 from application.plugins.jira_cloud import get_jira_cloud_debug_data as jira_cloud_host_debug
+from application.plugins.eda import get_eda_debug_data as eda_host_debug
 from application import app, logger
 from application.views.host_inventory_grid import _render_inventory_grid
 from application.models.account import Account
@@ -350,6 +351,7 @@ DEBUG_MODE_ROLES = {
     'idoit_host': 'idoit',
     'vmware_host': 'vmware',
     'jira_cloud_host': 'jira',
+    'eda_host': 'ansible',
 }
 
 
@@ -383,6 +385,7 @@ def _run_debug(hostname, mode, ansible_project):
         'idoit_host': idoit_host_debug,
         'vmware_host': vmware_host_debug,
         'jira_cloud_host': jira_cloud_host_debug,
+        'eda_host': eda_host_debug,
     }
 
     # The debug run renders every matching rule's outcome and shows the
@@ -605,6 +608,9 @@ def _rule_base_urls(mode):
             'filter':  'jiracloudfilterrule',
             'rewrite': 'jiracloudrewriteattributerule',
             'actions': 'jiraexportrule',
+        },
+        'eda_host': {
+            'actions': 'edaeventrule',
         },
     }.get(mode, {})
     for group, endpoint in per_mode.items():

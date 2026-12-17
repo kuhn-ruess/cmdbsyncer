@@ -989,7 +989,7 @@ _try_load_real_module(
 )
 # Event Driven Ansible: the rule engine and the sender are real, the
 # models stay stubs (the tests patch what they use).
-_stub_package("application.plugins.eda", path=[])
+_stub_package("application.plugins.eda", path=[]).get_eda_debug_data = MagicMock()
 _eda_models = _stub_package("application.plugins.eda.models")
 _eda_models.DEFAULT_RESEND_HOURS = 24
 _eda_models.DEFAULT_REPEAT_THRESHOLD = 3
