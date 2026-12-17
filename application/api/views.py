@@ -5,6 +5,7 @@ from flask import Blueprint
 from flask_restx import Api
 
 from application import app, limiter
+from application.api import log_failed_object_write
 from application.api.syncer import API as syncer
 from application.api.objects import API as objects
 from application.api.rules import API as rules
@@ -22,6 +23,9 @@ limiter.limit(
     lambda: app.config.get('API_RATE_LIMIT', '30 per minute; 300 per hour'),
     deduct_when=lambda response: response.status_code == 401,
 )(API_BP)
+
+API_BP.after_request(log_failed_object_write)
+
 
 @API_BP.errorhandler(401)
 def custom401(error):

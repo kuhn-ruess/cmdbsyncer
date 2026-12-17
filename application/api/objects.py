@@ -9,7 +9,7 @@ create/update; inventory writes never auto-create hosts.
 from datetime import datetime
 from mongoengine.errors import DoesNotExist
 
-from flask import request, abort
+from flask import request, abort, g
 from flask_restx import Namespace, Resource, reqparse, fields
 from application import app
 from application.api import (
@@ -227,6 +227,12 @@ def _require_cmdb_mode():
         abort(404, 'CMDB_MODE is disabled on this install.')
 
 
+def _save(host_obj):
+    """Save a host, its log names the API user who changed it."""
+    host_obj._label_change_user = g.get('api_username')  # pylint: disable=protected-access
+    host_obj.save()
+
+
 def _get_import_host(hostname):
     """
     The host an API import writes to. ``Host.get_host`` answers False for a
@@ -260,7 +266,7 @@ def _bulk_write_host(hostname, labels, account_dict, scope, merge):
     except HostError:
         do_save = False
     if do_save:
-        host_obj.save()
+        _save(host_obj)
     return do_save
 
 
@@ -361,7 +367,7 @@ class HostDetailApi(Resource):
                 abort(400, str(exc))
             if not do_save:
                 return {'status': 'account_conflict'}, 403
-            host_obj.save()
+            _save(host_obj)
         return {'status': 'saved', 'hostnames': names}, 200
 
     @API.doc(security=['basicAuth', 'apiToken'])
@@ -380,7 +386,7 @@ class HostDetailApi(Resource):
         newly_archived = host_obj.soft_delete(reason='Deleted via API')
         if newly_archived and (folder := host_obj.folder):
             CheckmkFolderPool.free_seat_of_folder(folder)
-        host_obj.save()
+        _save(host_obj)
 
         return {'status': "deleted"}, 200
 
@@ -462,7 +468,7 @@ class HostDetailInventoryApi(Resource):
             host_obj.update_inventory(key, inventory)
         except ValueError as exc:
             abort(400, str(exc))
-        host_obj.save()
+        _save(host_obj)
         status = 'saved'
         status_code = 200
 
@@ -516,7 +522,7 @@ class HostDetailInventoryBulkApi(Resource):
                 not_found.append(hostname)
                 continue
             host_obj.update_inventory(key, inventory)
-            host_obj.save()
+            _save(host_obj)
             count += 1
         status = f'saved {count}'
         status_code = 200
@@ -697,7 +703,7 @@ class HostRelationsApi(Resource):
         except HostError as exc:
             abort(400, str(exc))
         if added:
-            host.save()
+            _save(host)
             return {'status': 'added'}, 200
         return {'status': 'unchanged'}, 200
 
@@ -724,6 +730,6 @@ class HostRelationsApi(Resource):
         if not _host_in_scope(host, scope) or not _host_in_scope(target, scope):
             return {'error': 'Host or target not found'}, 404
         if host.remove_relation(target, rtype):
-            host.save()
+            _save(host)
             return {'status': 'removed'}, 200
         return {'status': 'unchanged'}, 200

@@ -158,6 +158,7 @@ def _abort_when_readonly(user_result, username):
                      ('path', request.path),
                      ('ip', request.remote_addr)],
             source="API")
+    g.api_error_logged = True
     abort(403, "read only account")
 
 
@@ -173,6 +174,7 @@ def require_token(fn):
     def decorated_view(*args, **kwargs):
         user_result, username = _authenticate_user()
         g.api_user = user_result
+        g.api_username = username
         _abort_when_readonly(user_result, username)
         roles = user_result.api_roles or []
         current_path = request.path.replace('/api/v1/', '')
@@ -185,6 +187,50 @@ def require_token(fn):
         return fn(*args, **kwargs)
 
     return decorated_view
+
+
+def _failed_write_reason(response):
+    """
+    Why a writing API call failed, None when it did not. A bulk call that
+    answers 200 can still have left hosts unsaved.
+    """
+    data = response.get_json(silent=True) if response.is_json else None
+    data = data if isinstance(data, dict) else {}
+    if response.status_code >= 400:
+        reason = data.get('message') or data.get('status') or response.status
+        if errors := data.get('errors'):
+            reason = f"{reason} {errors}"
+        return str(reason)
+    if not_saved := data.get('not-saved'):
+        return f"Not saved: {', '.join(not_saved)}"
+    return None
+
+
+def log_failed_object_write(response):
+    """
+    After a writing call to the objects API: put its failure into the
+    Syncer log, with user, account and reason. Successful writes are only
+    in the log of the host. 401 and the read-only refusal are logged
+    where they happen.
+    """
+    if (request.method in _READING_METHODS
+            or not request.path.startswith('/api/v1/objects')
+            or response.status_code == 401
+            or g.get('api_error_logged')):
+        return response
+    reason = _failed_write_reason(response)
+    if reason is None:
+        return response
+    payload = request.get_json(silent=True)
+    payload = payload if isinstance(payload, dict) else {}
+    log.log(f"API {request.method} {request.path} failed",
+            details=[('error', reason),
+                     ('http_status', str(response.status_code)),
+                     ('user', g.get('api_username', 'unknown')),
+                     ('account', payload.get('account', '')),
+                     ('ip', request.remote_addr)],
+            source="API")
+    return response
 
 
 def require_api_role(role_name):
