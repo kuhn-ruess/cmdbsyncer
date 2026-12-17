@@ -5,6 +5,8 @@
 # is set, that field of the JSON answer (a dotted path like
 # item2.workflowStatus) equal to cmk_pre_update_success_value. Any other
 # answer stops the play for this server, before the downtime and the update.
+# With cmk_pre_update_continue_on_failure it is only reported and the
+# update goes on.
 
 - name: "Call {{ cmk_pre_update_url }} before the site update"
   ansible.builtin.uri:
@@ -38,11 +40,15 @@
     - (cmk_pre_update_success_field | default('') | trim) != ''
 
 # no_log hides the answer above; status and body carry no token, so the
-# run says why it stops
-- name: "Call before the update not successful, the update of this server stops"
-  ansible.builtin.fail:
-    msg: >-
-      {% if pre_update_result is failed %}
+# run says why the call failed. Empty when it succeeded.
+- name: "Check the answer of the call before the update"
+  ansible.builtin.set_fact:
+    pre_update_problem: >-
+      {% if not (pre_update_result is failed or
+                 ((cmk_pre_update_success_field | default('') | trim) != '' and
+                  (pre_update_found | string)
+                  != (cmk_pre_update_success_value | default('') | string))) %}
+      {% elif pre_update_result is failed %}
       {% if (pre_update_result.status | default(-1) | int) > 0 %}
       {{ cmk_pre_update_url }} answered HTTP {{ pre_update_result.status }}:
       {{ (pre_update_result.content | default('', true)) | truncate(500) }}
@@ -55,7 +61,17 @@
       '{{ pre_update_found }}', expected '{{ cmk_pre_update_success_value }}'.
       Answer: {{ pre_update_result.content | default('') | truncate(500) }}
       {% endif %}
-  when: >-
-    pre_update_result is failed or
-    ((cmk_pre_update_success_field | default('') | trim) != '' and
-     (pre_update_found | string) != (cmk_pre_update_success_value | default('') | string))
+
+- name: "Call before the update not successful, the update of this server stops"
+  ansible.builtin.fail:
+    msg: "{{ pre_update_problem | trim }}"
+  when:
+    - (pre_update_problem | default('', true) | trim) != ''
+    - not (cmk_pre_update_continue_on_failure | default(false) | bool)
+
+- name: "Call before the update not successful, the update goes on (Continue on Failure)"
+  ansible.builtin.debug:
+    msg: "WARNING: {{ pre_update_problem | trim }}"
+  when:
+    - (pre_update_problem | default('', true) | trim) != ''
+    - cmk_pre_update_continue_on_failure | default(false) | bool
