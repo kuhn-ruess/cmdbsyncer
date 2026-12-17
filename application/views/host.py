@@ -480,8 +480,9 @@ def render_debug_page(view, object_label='Host'):  # pylint: disable=too-many-lo
 
     # Project picker for the Ansible mode — rules now live inside
     # projects, so the debug page must say which one it evaluated.
+    # Built for every mode: the page shows it when the target switches.
     ansible_projects = []
-    if mode == 'ansible_host' and current_user.has_right('ansible'):
+    if current_user.has_right('ansible'):
         ansible_projects = [
             p.name for p in AnsibleProject.objects().order_by('sort_field', 'name')
         ]
@@ -503,7 +504,8 @@ def render_debug_page(view, object_label='Host'):  # pylint: disable=too-many-lo
     rule_preview = rule_preview_error = live_preview = None
     rule_preview_groups = []
     preview_rule_id = request.args.get('preview_rule_id', '').strip()
-    if mode == 'checkmk_host' and current_user.has_right('checkmk'):
+    # The picker is built for every mode, the page shows it for Checkmk
+    if current_user.has_right('checkmk'):
         for rule_type, provider in get_preview_providers().items():
             entries = list(
                 provider['model'].objects().only('id', 'name').order_by('name')
@@ -513,6 +515,7 @@ def render_debug_page(view, object_label='Host'):  # pylint: disable=too-many-lo
                 'label': provider['label'],
                 'entries': entries,
             })
+    if mode == 'checkmk_host' and current_user.has_right('checkmk'):
         if preview_rule_id and hostname and ':' in preview_rule_id:
             rule_preview, rule_preview_error = _rule_preview(
                 hostname, preview_rule_id, new_rules, data_source != 'live')

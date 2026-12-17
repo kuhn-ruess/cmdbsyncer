@@ -187,10 +187,10 @@
         <option value="eda_host" {% if mode == 'eda_host' %}selected{% endif %}>Event Driven Ansible</option>
       </select>
     </div>
-    {% if mode == 'ansible_host' and ansible_projects %}
-    <div class="form-group">
+    {% if ansible_projects %}
+    <div class="form-group" data-for-mode="ansible_host" {% if mode != 'ansible_host' %}hidden{% endif %}>
       <label for="ansibleProject">Project</label>
-      <select id="ansibleProject" name="ansible_project" class="form-control">
+      <select id="ansibleProject" name="ansible_project" class="form-control" {% if mode != 'ansible_host' %}disabled{% endif %}>
         {% for p in ansible_projects %}
           <option value="{{ p }}" {% if ansible_project == p %}selected{% endif %}>{{ p }}</option>
         {% endfor %}
@@ -208,9 +208,9 @@
     </div>
     {% endif %}
     {% if rule_preview_groups %}
-    <div class="form-group">
+    <div class="form-group" data-for-mode="checkmk_host" {% if mode != 'checkmk_host' %}hidden{% endif %}>
       <label for="previewRule">Preview Rule</label>
-      <select id="previewRule" name="preview_rule_id" class="form-control">
+      <select id="previewRule" name="preview_rule_id" class="form-control" {% if mode != 'checkmk_host' %}disabled{% endif %}>
         <option value="">— none —</option>
         {% for group in rule_preview_groups %}
           {% if group.entries %}
@@ -227,6 +227,19 @@
     {% endif %}
     <button type="submit" class="btn btn-primary btn-sm">Analyze</button>
   </form>
+  <script {{ admin_csp_nonce_attribute }}>
+    // Pickers of one target only show while that target is selected
+    (function () {
+      var target = document.getElementById('inputTarget');
+      target.addEventListener('change', function () {
+        document.querySelectorAll('.debug-form [data-for-mode]').forEach(function (group) {
+          var off = group.dataset.forMode !== target.value;
+          group.hidden = off;
+          group.querySelectorAll('select').forEach(function (sel) { sel.disabled = off; });
+        });
+      });
+    })();
+  </script>
 
   {% if data_source != 'live' %}
     <div class="alert alert-info">
