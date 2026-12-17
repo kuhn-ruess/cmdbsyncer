@@ -81,6 +81,13 @@ eq([t.hostname for t in Host.objects.get(hostname='web-ber07').cmdb_templates], 
 eq([t.hostname for t in Host.objects.get(hostname='web-ber01').cmdb_templates], ['tpl_web'],
    'a host not ticked keeps its templates')
 
+check(base + 'assign_templates?all=1', 302, method='post', data={
+    'hosts': ['web-ber08'], 'template_all': 'tpl_db', 'template:web-ber08': 'tpl_web',
+    'template:db-ber01': '', 'csrf_token': csrf(base)})
+eq([[t.hostname for t in Host.objects.get(hostname=name).cmdb_templates]
+    for name in ('web-ber08', 'db-ber01')], [['tpl_db'], ['tpl_db']],
+   'one template for every host of the list, ticked or not')
+
 # Hosts not in Checkmk: the filtered ones only with the option
 missing = '/admin/checkmk_dq_not_in_cmk/'
 for option, expected in ((False, ['web-ham01', 'web-ham02']),

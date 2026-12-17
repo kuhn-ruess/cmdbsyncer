@@ -4127,12 +4127,22 @@ class _HostTableScanView(CheckmkUppercaseScanView):
 
     @expose('/assign_templates', methods=['POST'])
     def assign_templates(self):
-        """Give each selected host the template picked in its row."""
+        """
+        Give each selected host the template picked in its row, or with
+        ``all`` in the URL the one template picked to every host of the list.
+        """
         # pylint: disable=import-outside-toplevel
         from .data_quality import assign_cmdb_templates
         per_template = {}
-        for host in request.form.getlist('hosts'):
-            if template := (request.form.get(f'template:{host}') or '').strip():
+        for_all = (request.form.get('template_all') or '').strip() \
+            if request.args.get('all') else None
+        # Every row of the list has its template field, ticked or not
+        hosts = [key.split(':', 1)[1] for key in request.form if key.startswith('template:')] \
+            if for_all is not None else request.form.getlist('hosts')
+        for host in hosts:
+            template = for_all if for_all is not None \
+                else (request.form.get(f'template:{host}') or '').strip()
+            if template:
                 per_template.setdefault(template, []).append(host)
         if not per_template:
             flash('Select hosts with a template first', 'warning')

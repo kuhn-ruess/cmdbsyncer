@@ -47,9 +47,28 @@
                                name="attribute_value" value="{{ attribute_value }}">
                     </div>
                 </div>
-                <div class="mb-2">
-                    <button type="button" class="btn btn-sm btn-outline-secondary dq-toggle"
-                            data-target=".dq-filtered">Toggle all</button>
+                <div class="form-row align-items-end mb-2">
+                    <div class="col-auto">
+                        <button type="button" class="btn btn-sm btn-outline-secondary dq-toggle"
+                                data-target=".dq-filtered">Toggle all</button>
+                    </div>
+                    <div class="col-auto">
+                        <label for="dq_template_all" class="small mb-0">Template for all hosts</label>
+                        <select class="form-control form-control-sm" id="dq_template_all"
+                                name="template_all">
+                            <option value="">choose a template</option>
+                            {% for tpl in templates %}
+                            <option value="{{ tpl }}">{{ tpl }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-auto">
+                        <button type="submit" class="btn btn-sm btn-secondary"
+                                formaction="{{ url_for('.assign_templates', all=1) }}">
+                            <i class="fa fa-tags"></i> Assign it to all
+                            {{ result.hosts | length }} hosts of the list
+                        </button>
+                    </div>
                 </div>
                 <div class="table-responsive mb-3" style="max-height:480px;overflow-y:auto;">
                     <table class="table table-sm">
@@ -796,6 +815,20 @@
         })();
     </script>
     {% endif %}
+
+    <script>
+        // The template for all hosts is also picked in every row
+        (function () {
+            var all = document.getElementById('dq_template_all');
+            if (!all) {
+                return;
+            }
+            all.addEventListener('change', function () {
+                document.querySelectorAll('select[name^="template:"]').forEach(
+                    function (select) { select.value = all.value; });
+            });
+        })();
+    </script>
 
     <script>
         // Type-to-filter for the template checkboxes: the list is short
