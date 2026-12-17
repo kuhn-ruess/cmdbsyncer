@@ -893,25 +893,30 @@ class TestSyncCMK2(unittest.TestCase):
             mock_cleanup.assert_not_called()
 
 
+def _update_syncer():
+    """A SyncCMK2 without account and Checkmk, for the update helpers."""
+    def mock_init(self_param, account=False, **_kwargs):
+        self_param.account_id = 'test_account'
+        self_param.account_name = 'Test'
+        self_param.config = {}
+        self_param.log_details = []
+        self_param.existing_folders = []
+        self_param.existing_folders_attributes = {}
+        self_param.custom_folder_attributes = {}
+        self_param.checkmk_hosts = {}
+        self_param.checkmk_version = '2.3.0'
+        self_param.actions = Mock()
+        self_param.console = Mock()
+
+    with patch('application.plugins.checkmk.syncer.CMK2.__init__', mock_init):
+        return SyncCMK2()
+
+
 class TestSyncCMK2UpdateHost(unittest.TestCase):
     """Tests for the refactored update_host and its helpers."""
 
     def setUp(self):
-        def mock_init(self_param, account=False, **_kwargs):
-            self_param.account_id = 'test_account'
-            self_param.account_name = 'Test'
-            self_param.config = {}
-            self_param.log_details = []
-            self_param.existing_folders = []
-            self_param.existing_folders_attributes = {}
-            self_param.custom_folder_attributes = {}
-            self_param.checkmk_hosts = {}
-            self_param.checkmk_version = '2.3.0'
-            self_param.actions = Mock()
-            self_param.console = Mock()
-
-        with patch('application.plugins.checkmk.syncer.CMK2.__init__', mock_init):
-            self.syncer = SyncCMK2()
+        self.syncer = _update_syncer()
 
     # ---- _normalize_cmk_folder ----
     def test_normalize_folder_adds_leading_slash(self):
@@ -1615,3 +1620,35 @@ class TestMergeFolderAttributes(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
+
+
+class TestSnmpCredentialsUpdate(unittest.TestCase):
+    """SNMP credentials are compared by the hash of what was last sent."""
+
+    def setUp(self):
+        self.syncer = _update_syncer()
+
+    V3 = {'type': 'v3_auth_privacy', 'security_name': 'monitor',
+          'auth_protocol': 'SHA-2-256', 'auth_password': 'authpass-1',
+          'privacy_protocol': 'AES-128', 'privacy_password': 'privpass-1'}
+    # What Checkmk 3.0 returns for V3: the pass phrases left out
+    V3_SHOWN = {key: value for key, value in V3.items() if 'password' not in key}
+
+    def _update_body(self, wanted):
+        cmk_host = {'extensions': {'attributes': {'snmp_community': self.V3_SHOWN}}}
+        body, _ = self.syncer._build_host_update_body(
+            cmk_host, {}, {'snmp_community': wanted}, [], 'srv01')
+        return body
+
+    def test_sent_once_and_again_on_a_new_pass_phrase(self):
+        self.assertTrue(self._update_body(self.V3))
+        self.syncer.snmp_state.save()
+        self.assertEqual(self._update_body(self.V3), {})
+        changed = {**self.V3, 'auth_password': 'authpass-2'}
+        self.assertEqual(self._update_body(changed)['update_attributes'],
+                         {'snmp_community': changed})
+
+    def test_failed_write_is_sent_again(self):
+        self.assertTrue(self._update_body(self.V3))
+        self.syncer.snmp_state.save(failed={'srv01'})
+        self.assertTrue(self._update_body(self.V3))

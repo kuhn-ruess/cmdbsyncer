@@ -384,6 +384,7 @@ class CheckmkRule(Rule):
             ('dont_create', False),
             ('dont_update', False),
             ('dont_delete', False),
+            ('snmp_credentials', ""),
         ]
         for choice, default in possible_outcomes:
             outcomes.setdefault(choice, default)
@@ -534,6 +535,13 @@ class CheckmkRule(Rule):
                                 outcomes['custom_attributes'][new_key] = new_value
                         except ValueError:
                             logger.debug(f"Cant split '{attr_pair}'")
+
+            if outcome['action'] == 'set_snmp_credentials':
+                # Only the name: the value is read at export, so the
+                # secrets never reach the outcome, the cache or a debug page
+                name = _maybe_render(action_param, **self.attributes).strip()
+                if name:
+                    outcomes['snmp_credentials'] = name
 
             if outcome['action'] in BUILTIN_ATTRIBUTE_ACTIONS:
                 # Convenience actions (IP, address family, agent, SNMP) map to a

@@ -124,6 +124,35 @@ def _secret_value(context, key):
     return entry.get_password()
 
 
+@jinja2.pass_context
+def _snmp_credentials(context, key):
+    """
+    The SNMP Credentials of Secret Store entry ``key`` as Checkmk keeps them
+    in a Setup Rule value (ruleset snmp_communities), resolved like
+    ``secret``. Masked like ``secret_value`` inside a web or API request.
+    """
+    from application.models.secret import resolve_secret
+    from application.helpers.secret_access import acting_user, can_reveal
+    from application.plugins.checkmk.snmp_credentials import (
+        RENDERED_SECRETS, SECRET_FIELDS, rule_value,
+    )
+
+    entry = resolve_secret(context.parent.get('HOSTNAME'), key)
+    value = entry.get_snmp_credentials() if entry else None
+    if value is None:
+        logger.error(f"snmp_credentials({key!r}): no Secret Store entry of kind "
+                     "SNMP Credentials for this host or global")
+        return ''
+    user = acting_user()
+    if user is not None and not can_reveal(user, entry):
+        value = {name: '******' if name in SECRET_FIELDS else item
+                 for name, item in value.items()}
+    else:
+        # Masked in the export log
+        RENDERED_SECRETS.update(value[name] for name in SECRET_FIELDS if value.get(name))
+    return repr(rule_value(value))
+
+
 def _lookup(table, key, column=None, default=''):
     """
     The value a lookup table (Modules > Lookup Tables) has for ``key``.
@@ -301,6 +330,7 @@ _GLOBALS = {
     'cmk_site_address': _cmk_site_address,
     'secret': _secret,
     'secret_value': _secret_value,
+    'snmp_credentials': _snmp_credentials,
     'lookup': _lookup,
     'lookup_rows': _lookup_rows,
     'get_ip_network': get_ip_network,

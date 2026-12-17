@@ -1206,12 +1206,8 @@ class TestExportOutput(unittest.TestCase):
         self.assertIn('no changes', self._run(sync._report_changes))
 
 
-class TestUnparsableRuleValue(unittest.TestCase):
-    """
-    A Value Template can render to something that is no Python literal, like
-    an unquoted word. That must neither abort the export nor cost the
-    Checkmk rule that is already there.
-    """
+class _CleanRulesCase(unittest.TestCase):
+    """A rule sync for clean_rules, Checkmk answered by a mock. No tests."""
 
     def setUp(self):
         self.sync = make_checkmk_rule_sync()
@@ -1241,6 +1237,13 @@ class TestUnparsableRuleValue(unittest.TestCase):
                    _FakeCleanProgress()), patch('builtins.print'):
             self.sync.clean_rules()
 
+class TestUnparsableRuleValue(_CleanRulesCase):
+    """
+    A Value Template can render to something that is no Python literal, like
+    an unquoted word. That must neither abort the export nor cost the
+    Checkmk rule that is already there.
+    """
+
     def test_every_error_of_literal_eval_is_unparsable(self):
         cmk = {'condition': {}, 'comment': 'c', 'value': '1', 'folder': '/a'}
         for value in ('webops', 'foo()', '{[]: 1}', 'not python'):
@@ -1262,6 +1265,23 @@ class TestUnparsableRuleValue(unittest.TestCase):
         self.assertEqual(self.sync.request.call_args.kwargs.get('method'),
                          'DELETE')
         self.sync.log_error.assert_not_called()
+
+
+class TestMaskedRuleValue(_CleanRulesCase):
+    """
+    Checkmk returns the secrets of a rule value masked (SNMP community,
+    passwords). Such a rule is sent again only when our value changed.
+    """
+
+    def _updates(self, value):
+        self.sync._changes.clear()
+        self._clean(self._rule(value), self._cmk_rule("'******'"))
+        return self.sync._changes['updated']
+
+    def test_sent_again_only_after_a_change(self):
+        self.assertEqual(self._updates("'community-1'"), 1)
+        self.assertEqual(self._updates("'community-1'"), 0)
+        self.assertEqual(self._updates("'community-2'"), 1)
 
 
 class TestFindingStorage(unittest.TestCase):

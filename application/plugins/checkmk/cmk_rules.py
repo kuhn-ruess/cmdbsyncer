@@ -25,6 +25,7 @@ from application.modules.rule.list_source import (
     row_context,
 )
 from application.plugins.checkmk.list_source import merge_service_conditions
+import application.plugins.checkmk.snmp_credentials as snmp
 from application.helpers.label_hash import syncer_hash
 from application.modules.debug import ColorCodes as CC
 
@@ -961,6 +962,22 @@ def clean_postproccessed(data):
             return (data[0], data[1], (data[2][0], ''))
     return tuple(clean_postproccessed(value) for value in data)
 
+def mask_like(ours, stored):
+    """
+    ``ours`` with every string masked where Checkmk returns ``stored``
+    masked (a password, an SNMP community), so the rest can be compared.
+    """
+    if stored == MASKED_PASSWORD.strip("'") and isinstance(ours, str):
+        return stored
+    if isinstance(ours, dict) and isinstance(stored, dict):
+        return {key: mask_like(value, stored[key]) if key in stored else value
+                for key, value in ours.items()}
+    if isinstance(ours, (list, tuple)) and isinstance(stored, (list, tuple)) \
+            and len(ours) == len(stored):
+        return type(ours)(mask_like(a, b) for a, b in zip(ours, stored))
+    return ours
+
+
 def deep_compare(ours, stored, strict=False):
     """
     Check whether our configured rule value is equivalent to the value
@@ -1113,6 +1130,9 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
         self.list_rule_report = {}
         # Folder rules engine for HOST_FOLDER, built on first use.
         self._host_folder_engine = None
+        # Hashes of the values sent to rules Checkmk returns masked, see
+        # _secret_state; loaded on first use.
+        self._sent_values = None
 
     @property
     def rule_marker(self):
@@ -1708,6 +1728,7 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
         if self.dry_run:
             self._report_dry_run()
         else:
+            self._secret_state().save()
             self._report_changes()
 
     def _report_changes(self):
@@ -1760,7 +1781,7 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
         before the run happens for real — the value above everything
         else.
         """
-        detail = [str(line) for line in lines]
+        detail = [snmp.hide(line) for line in lines]
         self.dry_run_plan.append((action, target, detail))
         self.log_details.append(
             ("INFO", f"[dry-run] would {action} {target}: {'; '.join(detail)}"))
@@ -2160,7 +2181,7 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
                   f"folder: {rule.get('folder', '/')}")
             if rule.get('comment'):
                 print(f"   comment: {rule['comment'].splitlines()[0]}")
-            print(f"   value:   {shorten_value(rule.get('value', ''))}")
+            print(f"   value:   {shorten_value(snmp.hide(rule.get('value', '')))}")
             if result['exact'] and not result['label_condition_kept']:
                 print(f"{CC.FAIL}   !! {CC.ENDC}Checkmk discards host label "
                       f"conditions in ruleset {result['ruleset']}, so a "
@@ -2882,7 +2903,7 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
             # output readable.
             self.log_error(f"Could not create Rule in {ruleset_name}: {error}")
             self.log_details.append(
-                ("ERROR_DETAIL", f"Failed template: {template}"))
+                ("ERROR_DETAIL", snmp.hide(f"Failed template: {template}")))
             return
         self._changes['created'] += 1
         # Checkmk returns the freshly created rule's JSON body; pin its id
@@ -2896,12 +2917,29 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
         if rule.get('_cmk_id'):
             self._created_order_by_ruleset.setdefault(
                 ruleset_name, []).append(rule['_cmk_id'])
+            self._note_sent_value(rule['_cmk_id'], rule['value'],
+                                  response[0].get('extensions', {}).get('value_raw'))
         self.log_details.append(
-            ("INFO", f"Created Rule in {ruleset_name}: {rule['value']}"))
+            ("INFO", f"Created Rule in {ruleset_name}: {snmp.hide(rule['value'])}"))
 
 
-    @staticmethod
-    def _compare_rule(rule, cmk):
+    def _secret_state(self):
+        """Hashes of rule values sent, per Checkmk rule id."""
+        if self._sent_values is None:
+            self._sent_values = snmp.SentState(
+                (getattr(self, 'config', None) or {}).get('ref'))
+        return self._sent_values
+
+    def _note_sent_value(self, rule_id, value, value_raw):
+        """
+        Remember the hash of ``value`` sent to rule ``rule_id`` when Checkmk
+        returns its value masked (``value_raw``): only the hash tells then
+        whether the rule holds the current secret.
+        """
+        if rule_id and isinstance(value_raw, str) and MASKED_PASSWORD in value_raw:
+            self._secret_state().note('rule', rule_id, snmp.text_hash(value))
+
+    def _compare_rule(self, rule, cmk):
         """
         Compare one locally generated rule against a Checkmk rule and
         report every criterion on its own. ``cmk`` carries the Checkmk
@@ -2913,8 +2951,14 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
             remote_value = ast.literal_eval(cmk['value'])
         except (SyntaxError, ValueError, TypeError, KeyError):
             return None
-        value_match = deep_compare(local_value, remote_value,
+        masked_value = mask_like(local_value, remote_value)
+        value_match = deep_compare(masked_value, remote_value,
                                    strict=bool(rule.get('enforce_value')))
+        if value_match and masked_value != local_value:
+            # Checkmk hides the secrets: the rule only holds ours when it
+            # got exactly this value from us
+            value_match = self._secret_state().sent('rule', cmk.get('id')) == \
+                snmp.text_hash(rule['value'])
         condition_match = rule['condition'] == cmk['condition']
         return {
             'local_value': local_value,
@@ -2950,6 +2994,14 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
             condition_without_hosts(cmk['condition']) and \
             rule.get('comment', '') == cmk['comment'] and \
             cmk['folder'].lower() == normalize_cmk_folder(rule['folder']).lower()
+
+    @staticmethod
+    def _value_change(match):
+        """What differs between the value of a rule and Checkmk's."""
+        expected, actual = match['expected_value'], match['actual_value']
+        if deep_compare(mask_like(expected, actual), actual):
+            return "a secret Checkmk keeps masked (password, SNMP credentials)"
+        return analyze_value_differences(expected, actual)
 
     def _sync_description(self, cmk_rule, rule, ruleset_name):
         """
@@ -3093,6 +3145,7 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
         """
         extensions = cmk_rule['extensions']
         return {
+            'id': cmk_rule.get('id'),
             'condition': extensions['conditions'],
             'comment': extensions['properties'].get('comment', ''),
             'value': extensions['value_raw'],
@@ -3192,7 +3245,8 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
                         # configured one.
                         comparison = self._compare_rule(rule, cmk_facts)
                         if comparison is None:
-                            logger.debug("Invalid Value: '%s' or '%s'", rule['value'], value)
+                            logger.debug("Invalid Value: '%s' or '%s'",
+                                         snmp.hide(rule['value']), value)
                             if self._same_apart_from_value(rule, cmk_facts):
                                 # Without a value to compare the rule would
                                 # be deleted, and Checkmk refuses to create
@@ -3278,9 +3332,7 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
                             self._plan(
                                 'UPDATE', f"{ruleset_name} {rule_id}",
                                 f"value: {our_rule['value']}",
-                                "changed: " + analyze_value_differences(
-                                    condition_matches[0]['expected_value'],
-                                    condition_matches[0]['actual_value']))
+                                "changed: " + self._value_change(condition_matches[0]))
                             # Pair it with the Checkmk rule the same way a
                             # real update does, so the create step does not
                             # plan a second rule for the same outcome.
@@ -3289,6 +3341,7 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
                             continue
                         try:
                             self.update_rule(rule_id, update_payload)
+                            self._note_sent_value(rule_id, our_rule['value'], value)
                             print(f"{CC.OKBLUE} *{CC.ENDC} UPDATE Rule in "
                                   f"{ruleset_name} {rule_id}")
                             self._changes['updated'] += 1
@@ -3298,7 +3351,7 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
                             self.log_details.append((
                                 "INFO",
                                 f"Updated Rule in {ruleset_name} {rule_id}: "
-                                f"{our_rule['value']}",
+                                f"{snmp.hide(our_rule['value'])}",
                             ))
                         except CmkException as error:
                             self.log_error(
@@ -3345,6 +3398,7 @@ class CheckmkRuleSync(CMK2):  # pylint: disable=too-many-instance-attributes
                             continue
                         try:
                             self.update_rule(rule_id, update_payload)
+                            self._note_sent_value(rule_id, our_rule['value'], value)
                             print(f"{CC.OKBLUE} *{CC.ENDC} UPDATE host list of "
                                   f"Rule in {ruleset_name} {rule_id} "
                                   f"({len(cmk_hosts)} -> {len(our_hosts)} hosts)")

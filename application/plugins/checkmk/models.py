@@ -139,6 +139,11 @@ ACTION_CATALOG = [
              "desc": "Set the host's SNMP monitoring.",
              "param": "Pick a value", "attr": "tag_snmp_ds",
              "values": ["no-snmp", "snmp-v1", "snmp-v2"]},
+            {"value": "set_snmp_credentials", "name": "SNMP Credentials",
+             "desc": "Set the host's SNMP credentials from a Secret Store entry "
+                     "of kind SNMP Credentials: the entry bound to the host, "
+                     "else the global entry of that name.",
+             "param": "Secret Store entry name (Jinja allowed)"},
             {"value": "set_piggyback", "name": "Piggyback",
              "desc": "Set the host's piggyback behaviour.",
              "param": "Pick a value", "attr": "tag_piggyback",

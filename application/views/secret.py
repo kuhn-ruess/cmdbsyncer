@@ -13,7 +13,7 @@ from flask_admin.form import rules
 from flask_admin.contrib.mongoengine.filters import FilterLike, BooleanEqualFilter
 from flask_admin.model.template import EndpointLinkRowAction
 from flask_login import current_user
-from wtforms import PasswordField, StringField
+from wtforms import PasswordField, SelectField, StringField
 from wtforms.validators import ValidationError
 
 from application import logger
@@ -23,9 +23,55 @@ from application.helpers.secret_access import (
     visible_secrets,
 )
 from application.models.host import Host
-from application.models.secret import Secret, host_secret_name, refresh_orphans
+from application.models.secret import (
+    SNMP_AUTH_PROTOCOLS, SNMP_PRIVACY_PROTOCOLS, SNMP_SECRET_FIELDS, SNMP_TYPES,
+    Secret, host_secret_name, refresh_orphans,
+)
 from application.views.default import DefaultModelView
 from application.views._form_sections import modern_form, section
+
+
+# Form field per part of SNMP credentials
+SNMP_FORM_FIELDS = {
+    'type': 'snmp_type',
+    'community': 'snmp_community',
+    'security_name': 'snmp_security_name',
+    'auth_protocol': 'snmp_auth_protocol',
+    'auth_password': 'snmp_auth_password',
+    'privacy_protocol': 'snmp_privacy_protocol',
+    'privacy_password': 'snmp_privacy_password',
+}
+
+# Shows the fields of the picked kind only: the value field or the SNMP card
+_KIND_SWITCH = """
+<script>
+(function () {
+  var kind = document.getElementById('kind');
+  if (!kind) { return; }
+  var form = kind.closest('form');
+  var snmpCard = document.getElementById('snmp_type').closest('.rule-section');
+  // Checkmk keeps no SNMP credentials in its password store
+  var exportCard = document.getElementById('title').closest('.rule-section');
+  function update() {
+    var snmp = kind.value === 'snmp';
+    snmpCard.style.display = snmp ? '' : 'none';
+    exportCard.style.display = snmp ? 'none' : '';
+    document.getElementById('title').required = !snmp;
+    var field = document.getElementById('password');
+    if (field) { field.closest('.form-group').style.display = snmp ? 'none' : ''; }
+  }
+  form.addEventListener('submit', function () {
+    // The model needs a title, its card is hidden for SNMP
+    var title = document.getElementById('title');
+    if (kind.value === 'snmp' && !title.value) {
+      title.value = document.getElementById('name').value;
+    }
+  }, true);
+  kind.addEventListener('change', update);
+  update();
+})();
+</script>
+"""
 
 
 def _render_binding(_view, _context, model, _name):
@@ -110,7 +156,18 @@ class SecretView(DefaultModelView):
                      rules.Field('password'),
                      rules.Field('hostname'),
                      rules.Field('key')]),
-            section('3', 'out', "Export to Checkmk",
+            section('3', 'cond', 'SNMP Credentials',
+                    'For the kind SNMP Credentials: what Checkmk gets as SNMP '
+                    'credentials of a host or folder. Leave a pass phrase empty '
+                    'to keep the stored one.',
+                    [rules.Field('snmp_type'),
+                     rules.Field('snmp_community'),
+                     rules.Field('snmp_security_name'),
+                     rules.Field('snmp_auth_protocol'),
+                     rules.Field('snmp_auth_password'),
+                     rules.Field('snmp_privacy_protocol'),
+                     rules.Field('snmp_privacy_password')]),
+            section('4', 'out', "Export to Checkmk",
                     'Optional: Checkmk can keep this entry in its own password '
                     'store, these fields describe it there.',
                     [rules.Field('export_to_checkmk'),
@@ -120,13 +177,55 @@ class SecretView(DefaultModelView):
                      rules.Field('owner'),
                      rules.Field('shared')]),
         ),
+        rules.HTML(_KIND_SWITCH),
     ]
 
     def scaffold_form(self):
         form_class = super().scaffold_form()
         form_class.password = PasswordField(
             "Value", description="Leave empty to keep the stored value.")
+        # Checked in _store_snmp, and only for the kind SNMP Credentials
+        form_class.snmp_type = SelectField("SNMP Type", choices=list(SNMP_TYPES),
+                                           validate_choice=False)
+        form_class.snmp_community = PasswordField(
+            "Community", description="SNMP v1/v2c only.")
+        form_class.snmp_security_name = StringField("Security Name",
+                                                    description="SNMPv3 only.")
+        form_class.snmp_auth_protocol = SelectField(
+            "Authentication Protocol", choices=list(SNMP_AUTH_PROTOCOLS),
+            validate_choice=False)
+        form_class.snmp_auth_password = PasswordField(
+            "Authentication Pass Phrase", description="At least 8 characters.")
+        form_class.snmp_privacy_protocol = SelectField(
+            "Privacy Protocol", choices=list(SNMP_PRIVACY_PROTOCOLS), validate_choice=False,
+            description="Checkmk Community supports CBC-DES and AES-128 only.")
+        form_class.snmp_privacy_password = PasswordField(
+            "Privacy Pass Phrase", description="At least 8 characters.")
         return form_class
+
+    def on_form_prefill(self, form, id):  # pylint: disable=redefined-builtin
+        """The stored SNMP settings in the form, the pass phrases left out."""
+        model = self.get_one(id)
+        stored = model.get_snmp_credentials() if model else None
+        for part, field in SNMP_FORM_FIELDS.items():
+            if stored and part in stored and part not in SNMP_SECRET_FIELDS:
+                getattr(form, field).data = stored[part]
+
+    @staticmethod
+    def _store_snmp(form, model):
+        """SNMP credentials from the form, empty pass phrases kept."""
+        stored = model.get_snmp_credentials() or {}
+        data = {part: getattr(form, field).data
+                for part, field in SNMP_FORM_FIELDS.items()}
+        for part in SNMP_SECRET_FIELDS:
+            if not data[part] and stored.get('type') == data['type']:
+                data[part] = stored.get(part)
+        try:
+            model.set_snmp_credentials(data)
+        except ValueError as exc:
+            raise ValidationError(f"SNMP Credentials: {exc}") from exc
+        # Checkmk cannot reference its password store for SNMP
+        model.export_to_checkmk = False
 
     def get_query(self):
         """Only the entries the user may see (scope and role)."""
@@ -179,7 +278,9 @@ class SecretView(DefaultModelView):
             # Inline switch in the list: the form carries 'enabled' only.
             return super().on_model_change(form, model, is_created)
         self._bind(form, model)
-        if form.password.data:
+        if model.kind == 'snmp':
+            self._store_snmp(form, model)
+        elif form.password.data:
             model.set_password(form.password.data)
         elif is_created:
             raise ValidationError("A new entry needs a value.")

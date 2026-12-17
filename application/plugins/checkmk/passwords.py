@@ -98,7 +98,9 @@ class CheckmkPasswordSync(CMK2):
         """
         # Secret Store entries flagged as not for Checkmk (certificates,
         # secrets only other modules use) stay out of Checkmk.
-        exportable = CheckmkPassword.objects(enabled=True, export_to_checkmk__ne=False)
+        # SNMP credentials go into host and folder attributes instead.
+        exportable = CheckmkPassword.objects(enabled=True, export_to_checkmk__ne=False,
+                                             kind__ne='snmp')
         total = exportable.count()
         with Progress(SpinnerColumn(),
                       MofNCompleteColumn(),

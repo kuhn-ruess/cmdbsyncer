@@ -15,6 +15,7 @@ orphaned and kept, so it can be bound to another host later.
 """
 # pylint: disable=too-few-public-methods,too-many-instance-attributes,no-member
 import datetime
+import json
 
 from cryptography.fernet import Fernet
 from application import db, app
@@ -23,7 +24,56 @@ SECRET_KINDS = (
     ('password', 'Password'),
     ('token', 'Token'),
     ('certificate', 'Certificate'),
+    ('snmp', 'SNMP Credentials'),
 )
+
+# SNMP credentials as the Checkmk REST API takes them for the host and
+# folder attribute snmp_community. Checkmk cannot reference its password
+# store there, so these entries never go into it.
+SNMP_TYPES = (
+    ('v1_v2_community', 'SNMP v1/v2c community'),
+    ('v3_no_auth_no_privacy', 'SNMPv3 noAuthNoPriv'),
+    ('v3_auth_no_privacy', 'SNMPv3 authNoPriv'),
+    ('v3_auth_privacy', 'SNMPv3 authPriv'),
+)
+SNMP_AUTH_PROTOCOLS = ('MD5-96', 'SHA-1-96', 'SHA-2-224', 'SHA-2-256',
+                       'SHA-2-384', 'SHA-2-512')
+SNMP_PRIVACY_PROTOCOLS = ('CBC-DES', 'AES-128', '3DES-EDE', 'AES-192', 'AES-256',
+                          'AES-192-Blumenthal', 'AES-256-Blumenthal', 'AES-256-C')
+# Fields per type, in the order Checkmk lists them
+SNMP_FIELDS = {
+    'v1_v2_community': ('community',),
+    'v3_no_auth_no_privacy': ('security_name',),
+    'v3_auth_no_privacy': ('auth_protocol', 'security_name', 'auth_password'),
+    'v3_auth_privacy': ('auth_protocol', 'security_name', 'auth_password',
+                        'privacy_protocol', 'privacy_password'),
+}
+# The parts that are secret; Checkmk 3.0 no longer returns them
+SNMP_SECRET_FIELDS = ('community', 'auth_password', 'privacy_password')
+
+
+def snmp_credentials(data):
+    """
+    The Checkmk ``snmp_community`` value of ``data`` (type plus the fields
+    of that type). Raises ValueError for what Checkmk would refuse.
+    """
+    snmp_type = data.get('type')
+    if snmp_type not in SNMP_FIELDS:
+        raise ValueError(f"Unknown SNMP type {snmp_type!r}")
+    result = {'type': snmp_type}
+    for field in SNMP_FIELDS[snmp_type]:
+        value = (data.get(field) or '').strip() if field not in SNMP_SECRET_FIELDS \
+            else (data.get(field) or '')
+        if not value:
+            raise ValueError(f"{field} is required for {snmp_type}")
+        if field.endswith('_password') and len(value) < 8:
+            raise ValueError(f"{field} needs at least 8 characters")
+        if field == 'auth_protocol' and value not in SNMP_AUTH_PROTOCOLS:
+            raise ValueError(f"Unknown auth protocol {value!r}")
+        if field == 'privacy_protocol' and value not in SNMP_PRIVACY_PROTOCOLS:
+            raise ValueError(f"Unknown privacy protocol {value!r}")
+        result[field] = value
+    return result
 
 # Kinds Checkmk can hold in its password store. A certificate cannot be
 # created there over the REST API, so it is copied by hand instead.
@@ -88,6 +138,20 @@ class Secret(db.Document):
         """
         f = Fernet(app.config['CRYPTOGRAPHY_KEY'])
         return f.decrypt(str.encode(self.password_crypted)).decode('utf-8')
+
+    def set_snmp_credentials(self, data):
+        """Store SNMP credentials, checked as Checkmk would check them."""
+        self.set_password(json.dumps(snmp_credentials(data), sort_keys=True))
+
+    def get_snmp_credentials(self):
+        """The Checkmk ``snmp_community`` value, None when no SNMP entry."""
+        if self.kind != 'snmp' or not self.password_crypted:
+            return None
+        try:
+            data = json.loads(self.get_password())
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
 
     # A plain method, not a property: the admin view's save hook writes
     # every string attribute back, and a property has no setter.

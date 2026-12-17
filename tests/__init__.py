@@ -695,14 +695,14 @@ _load_real_module("application.plugins.checkmk.editions",
                   os.path.join("plugins", "checkmk", "editions.py"))
 # cmk_rules provides folder_in_scope, imported by syncer at module load, so it
 # must be registered before the syncer module is loaded below.
+_try_load_real_module("application.plugins.checkmk.snmp_credentials",
+                      os.path.join("plugins", "checkmk", "snmp_credentials.py"))
 _try_load_real_module(
     "application.plugins.checkmk.cmk_rules",
     os.path.join("plugins", "checkmk", "cmk_rules.py"),
 )
-_try_load_real_module(
-    "application.plugins.checkmk.syncer",
-    os.path.join("plugins", "checkmk", "syncer.py"),
-)
+_try_load_real_module("application.plugins.checkmk.syncer",
+                      os.path.join("plugins", "checkmk", "syncer.py"))
 # rule_passwords has no heavy imports (models are imported lazily), so it can be
 # loaded directly for its own unit tests.
 _try_load_real_module(

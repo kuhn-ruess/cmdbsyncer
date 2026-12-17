@@ -12,6 +12,7 @@ from application.models.host import Host
 from application.models.host_change_log import log_push
 from application.plugins.checkmk.cmk2 import CMK2, CmkException
 from application.plugins.checkmk.cmk_rules import folder_within_scope
+import application.plugins.checkmk.snmp_credentials as snmp
 from application.modules.debug import ColorCodes as CC
 
 
@@ -190,6 +191,10 @@ class SyncCMK2(CMK2):
         self.dropped_folder_values = {}
         # Set when Checkmk cannot list its folders (see fetch_checkmk_folders)
         self.folder_listing_failed = False
+        # Hashes of the SNMP credentials sent (see snmp_credentials), and
+        # the hosts and folders whose write failed in this run
+        self.snmp_state = snmp.SentState(None)
+        self.write_failed = set()
 
     def __getstate__(self):
         # multiprocessing pickles ``self`` for every task dispatched via
@@ -214,6 +219,7 @@ class SyncCMK2(CMK2):
             ('clusters', []),
             ('cluster_updates', []),
             ('disabled_hosts', []),
+            ('snmp_state', None),
         ):
             if key in state:
                 state[key] = empty
@@ -309,6 +315,7 @@ class SyncCMK2(CMK2):
                             source="Checkmk Export",
                         )
                         continue
+                    parsed = self._resolve_folder_snmp(config_path, parsed)
                     parsed, dropped = drop_unset_folder_values(config_path, parsed)
                     if dropped:
                         self._report_dropped_folder_values(config_path, dropped)
@@ -319,6 +326,24 @@ class SyncCMK2(CMK2):
                         self.custom_folder_attributes[config_path] = \
                             merge_folder_attributes(existing, parsed)
 
+
+    def _resolve_folder_snmp(self, folder, options):
+        """
+        Replace the folder option snmp_credentials, the name of a global
+        Secret Store entry, with the snmp_community value it holds.
+        """
+        if not isinstance(options, dict) or snmp.FOLDER_OPTION not in options:
+            return options
+        options = dict(options)
+        name = str(options.pop(snmp.FOLDER_OPTION) or '').strip()
+        value = snmp.resolve(name)
+        if value is None:
+            self.log_details.append(
+                ('error', f'Folder {folder}: no SNMP Credentials entry {name!r} '
+                          'in the Secret Store'))
+        else:
+            options[snmp.ATTRIBUTE] = value
+        return options
 
     def _report_dropped_folder_values(self, folder, dropped):
         """
@@ -418,6 +443,11 @@ class SyncCMK2(CMK2):
                     name for name in sorted(left_out)
                     if name in cmk_attributes and name not in remove_attributes]
             for attr_name, attr_value in target_attributes.items():
+                if attr_name == snmp.ATTRIBUTE:
+                    if not self.snmp_state.unchanged('folder', folder_name, attr_value,
+                                                     cmk_attributes.get(attr_name)):
+                        update_attributes[attr_name] = attr_value
+                    continue
                 if attr_name not in cmk_attributes:
                     add_attributes[attr_name] = attr_value
                 else:
@@ -471,15 +501,20 @@ class SyncCMK2(CMK2):
                 update_headers = {
                     'if-match': etag,
                 }
+                if snmp.ATTRIBUTE in changed_attributes:
+                    self.snmp_state.sending('folder', folder_name,
+                                            changed_attributes[snmp.ATTRIBUTE])
                 try:
                     self.request(url, method="PUT",
                              data=payload,
                              additional_header=update_headers)
                 except CmkException as exp:
+                    self.write_failed.add(folder_name)
                     self._log_folder_error(folder_name, 'update attributes', exp)
                     continue
+                shown = {**payload, 'update_attributes': snmp.masked(changed_attributes)}
                 print(f"{CC.OKGREEN} *{CC.ENDC} Updated Attributes on Folder: {folder_name} "\
-                      f"({payload})")
+                      f"({shown})")
             if removable:
                 new_record[folder_name] = managed
         if not cleanup:
@@ -946,6 +981,23 @@ class SyncCMK2(CMK2):
         return folder
 
 
+    def _resolve_host_snmp(self, hostname, next_actions):
+        """
+        Put the SNMP credentials the rules name into the custom attributes
+        of the host, read from the Secret Store only now, at the export.
+        """
+        name = next_actions.get('snmp_credentials')
+        if not name:
+            return
+        value = snmp.resolve(name, hostname)
+        if value is None:
+            self.log_details.append(
+                ('error', f'{hostname}: no SNMP Credentials entry {name!r} '
+                          'in the Secret Store'))
+            return
+        next_actions['custom_attributes'] = {
+            **next_actions.get('custom_attributes', {}), snmp.ATTRIBUTE: value}
+
     @staticmethod
     def handle_attributes(next_actions, attributes):
         """
@@ -1250,6 +1302,8 @@ class SyncCMK2(CMK2):
         self.dropped_folder_values = {}
         self.folder_listing_failed = False
         self.host_list_incomplete = False
+        self.write_failed = set()
+        self.snmp_state = snmp.SentState(self.config.get('ref'))
 
         self.name=f"Sync Hosts to Account: {self.account_name}"
         self.source="checkmk_host_export"
@@ -1315,11 +1369,12 @@ class SyncCMK2(CMK2):
                 if 'create_cluster' in next_actions:
                     cluster_nodes = next_actions['create_cluster']
 
+                self._resolve_host_snmp(hostname, next_actions)
                 additional_attributes, remove_attributes = \
                         self.handle_attributes(next_actions, attributes)
 
                 export_details += [
-                  ('add_attributes', str(additional_attributes)),
+                  ('add_attributes', str(snmp.masked(additional_attributes))),
                   ('remove_attributes', str(remove_attributes)),
                 ]
 
@@ -1352,6 +1407,8 @@ class SyncCMK2(CMK2):
         # Clusters only hold hosts of this run. A host that turned into a
         # cluster was already deleted above and has to come back now.
         self.handle_clusters()
+        if not self.dry_run:
+            self.snmp_state.save(self.write_failed)
 
         if self.limit:
             log.log(f"Finished Sync to Checkmk Account: {self.account_name} because LIMIT",
@@ -1403,6 +1460,8 @@ class SyncCMK2(CMK2):
         }
         if extra_opts:
             body.update({'attributes': extra_opts})
+        if snmp.ATTRIBUTE in extra_opts:
+            self.snmp_state.sending('folder', full_foldername, extra_opts[snmp.ATTRIBUTE])
         try:
             self.request(url, method="POST", data=body)
             self.existing_folders.append(full_foldername)
@@ -1414,6 +1473,7 @@ class SyncCMK2(CMK2):
             self.existing_folders_attributes[full_foldername] = \
                 {**extra_opts, 'title': title}
         except CmkException as error:
+            self.write_failed.add(full_foldername)
             # Every host of this folder fails afterwards, so say why here
             self.log_error(f"Folder {full_foldername} not created: {error}")
 
@@ -1579,6 +1639,7 @@ class SyncCMK2(CMK2):
                 self.mark_created([x['host_name'] for x in chunk])
             except CmkException as error:
                 if error.failed_hosts:
+                    self.write_failed.update(error.failed_hosts)
                     self.num_created += self._log_bulk_failed_hosts(
                         chunk, 'create', f"{count}/{total}", error)
                     self.mark_created([x['host_name'] for x in chunk
@@ -1586,8 +1647,9 @@ class SyncCMK2(CMK2):
                     continue
                 self.log_details.append((f'error_bulk_{count}', f"Bulk Create Error: {error}"))
                 self.console(f" * CMK API ERROR {error}")
-                affected = str(self._retry_bulk_single(chunk, 'create', error))
-                self.log_details.append((f'error_affected_{count}', affected))
+                still_failing = self._retry_bulk_single(chunk, 'create', error)
+                self.write_failed.update(still_failing)
+                self.log_details.append((f'error_affected_{count}', str(still_failing)))
 
     def mark_created(self, hostnames):
         """
@@ -1620,6 +1682,7 @@ class SyncCMK2(CMK2):
             try:
                 self.send_bulk_create_host(self.bulk_creates)
             except CmkException as error:
+                self.write_failed.update(x['host_name'] for x in self.bulk_creates)
                 self.log_details.append(('error', f"Bulk Update Error: {error}"))
                 self.console(f" * CMK API ERROR {error}")
 
@@ -1647,6 +1710,8 @@ class SyncCMK2(CMK2):
         }
         if additional_attributes:
             body['attributes'].update(additional_attributes)
+        if snmp.ATTRIBUTE in body['attributes']:
+            self.snmp_state.sending('host', hostname, body['attributes'][snmp.ATTRIBUTE])
         if app.config['CMK_BULK_CREATE_HOSTS']:
             self.add_bulk_create_host(body)
             self.console(" * Add to Bulk List")
@@ -1659,6 +1724,7 @@ class SyncCMK2(CMK2):
                 self.mark_created([hostname])
                 self.console(f" * Created Host {hostname}")
             except CmkException as error:
+                self.write_failed.add(hostname)
                 self.log_details.append(('error', f"Host Create Error: {error}"))
                 self.console(f" * CMK API ERROR {error}")
 
@@ -1695,10 +1761,13 @@ class SyncCMK2(CMK2):
         if additional_attributes:
             body['attributes'].update(additional_attributes)
 
+        if snmp.ATTRIBUTE in body['attributes']:
+            self.snmp_state.sending('host', hostname, body['attributes'][snmp.ATTRIBUTE])
         print(f"{CC.OKGREEN} *{CC.ENDC} Create Cluster {hostname}")
         try:
             self.request(url, method="POST", data=body)
         except CmkException as error:
+            self.write_failed.add(hostname)
             self.log_details.append(('error_cluster', f"Cluster Create Error: {error}"))
 
 #.
@@ -1782,13 +1851,15 @@ class SyncCMK2(CMK2):
                 self.num_updated += len(chunk)
             except CmkException as error:
                 if error.failed_hosts:
+                    self.write_failed.update(error.failed_hosts)
                     self.num_updated += self._log_bulk_failed_hosts(
                         chunk, 'update', f"{count}/{total}", error)
                     continue
                 self.log_details.append(('error', f"CMK API Error: {error}"))
                 self.console(f" * CMK API ERROR {error}")
-                self.log_details.append(('error_affected',
-                                         str(self._retry_bulk_single(chunk, 'update', error))))
+                still_failing = self._retry_bulk_single(chunk, 'update', error)
+                self.write_failed.update(still_failing)
+                self.log_details.append(('error_affected', str(still_failing)))
 
     def add_bulk_update_host(self, body):
         """
@@ -1906,8 +1977,50 @@ class SyncCMK2(CMK2):
                     labels[label] = value
 
     # pylint: disable-next=too-many-locals
+    def _changed_attributes(self, hostname, cmk_attributes, additional_attributes,
+                            update_reasons):
+        """
+        The attributes that differ from Checkmk. Only those are sent:
+        update_attributes merges, so the unchanged rest stays as it is in
+        Checkmk anyway, and sending it only adds "Nothing was changed"
+        entries to the audit log.
+        """
+        changed_attributes = {}
+        for key, value in additional_attributes.items():
+            attr = cmk_attributes.get(key)
+            if key == snmp.ATTRIBUTE:
+                # Compared by hash, the secrets are not shown
+                if not self.snmp_state.unchanged('host', hostname, value, attr):
+                    update_reasons.append("Update SNMP Credentials from the Secret Store")
+                    changed_attributes[key] = value
+                    self.snmp_state.sending('host', hostname, value)
+                continue
+            if attr != value:
+                update_reasons.append(
+                    f"Update Extra Attribute: {key} Currently: {attr} != {value}")
+                changed_attributes[key] = value
+        return changed_attributes
+
+    @staticmethod
+    def _existing_removals(cmk_attributes, remove_attributes, update_reasons):
+        """
+        Keep in ``remove_attributes`` only what Checkmk has: removing an
+        attribute it does not have fails. True when something is left.
+        """
+        do_remove_attributes = False
+        not_existing = []
+        for attr in remove_attributes:
+            if attr in cmk_attributes:
+                update_reasons.append(f"Remove Extra Attribute: {attr}")
+                do_remove_attributes = True
+            else:
+                not_existing.append(attr)
+        for attr in not_existing:
+            remove_attributes.remove(attr)
+        return do_remove_attributes
+
     def _build_host_update_body(self, cmk_host, labels,
-                                additional_attributes, remove_attributes):
+                                additional_attributes, remove_attributes, hostname=None):
         """
         Decide what to update for this host and assemble the update body.
 
@@ -1919,37 +2032,17 @@ class SyncCMK2(CMK2):
         """
         update_reasons = []
         cmk_attributes = cmk_host['extensions']['attributes']
-        cmk_labels = cmk_attributes.get('labels', {})
+        self._secure_existing_labels(labels, cmk_attributes.get('labels', {}))
 
-        self._secure_existing_labels(labels, cmk_labels)
-
-        do_update_labels = labels != cmk_labels
+        do_update_labels = labels != cmk_attributes.get('labels', {})
         if do_update_labels:
             update_reasons.append("Labels not match")
 
-        # Only what differs is sent. update_attributes merges, so the
-        # unchanged rest stays as it is in Checkmk anyway, and sending it
-        # only adds "Nothing was changed" entries to the audit log.
-        changed_attributes = {}
-        for key, value in additional_attributes.items():
-            attr = cmk_attributes.get(key)
-            if attr != value:
-                update_reasons.append(
-                    f"Update Extra Attribute: {key} Currently: {attr} != {value}")
-                changed_attributes[key] = value
+        changed_attributes = self._changed_attributes(
+            hostname, cmk_attributes, additional_attributes, update_reasons)
 
-        do_remove_attributes = False
-        not_existing = []
-        for attr in remove_attributes:
-            if attr in cmk_attributes:
-                update_reasons.append(f"Remove Extra Attribute: {attr}")
-                do_remove_attributes = True
-            else:
-                not_existing.append(attr)
-        # If we would try to remove an attribute not existing in checkmk,
-        # the API would respond with an exception
-        for attr in not_existing:
-            remove_attributes.remove(attr)
+        do_remove_attributes = self._existing_removals(
+            cmk_attributes, remove_attributes, update_reasons)
 
         if not (do_update_labels or changed_attributes or do_remove_attributes):
             return {}, update_reasons
@@ -1996,6 +2089,7 @@ class SyncCMK2(CMK2):
             self.num_updated += 1
             etag = False
         except CmkException as error:
+            self.write_failed.add(hostname)
             self.log_details.append(('error', f"CMK API Error: {error}"))
             self.log_details.append(('affected_hosts', hostname))
             self.console(f" * CMK API ERROR {error}")
@@ -2059,7 +2153,7 @@ class SyncCMK2(CMK2):
             return
 
         update_body, update_reasons = self._build_host_update_body(
-            cmk_host, labels, additional_attributes, remove_attributes)
+            cmk_host, labels, additional_attributes, remove_attributes, hostname)
 
         if update_body:
             self._dispatch_host_update(hostname, update_body, update_reasons, etag)
