@@ -635,6 +635,62 @@ def find_hosts_not_in_checkmk(account_name, include_filtered=False):
             'attribute_key': DQ_ATTRIBUTE_KEY}
 
 
+def select_unreachable(hosts, monitored, services, include_agent=False):
+    """
+    Pure: the rows of the Syncer hosts that Checkmk monitors as DOWN or
+    UNREACHABLE, with ``include_agent`` also those whose ``Check_MK``
+    service is not OK. ``hosts`` holds (hostname, labels, template names),
+    ``monitored`` and ``services`` come from _fetch_monitored_hosts and
+    _fetch_checkmk_services. Names match case ignored.
+    """
+    by_lower = {name.lower(): name for name in monitored}
+    rows = []
+    for hostname, labels, templates in hosts:
+        cmk_name = by_lower.get(hostname.lower())
+        if cmk_name is None:
+            continue
+        problems = []
+        state = monitored[cmk_name]['state']
+        if state in (1, 2):
+            problems.append(HOST_STATE_LABELS[state])
+        agent = services.get(cmk_name)
+        if include_agent and agent and agent['state'] not in (0, None):
+            label = SERVICE_STATE_LABELS.get(agent['state'], agent['state'])
+            problems.append(f"Check_MK {label}")
+        if problems:
+            rows.append({'name': hostname, 'cmk_name': cmk_name, 'labels': labels,
+                         'templates': templates, 'problems': problems})
+    return rows
+
+
+def find_unreachable_hosts(account_name, include_agent=False):
+    """
+    The Syncer hosts the Checkmk Filter rules let through that the
+    account monitors as DOWN or UNREACHABLE, with ``include_agent`` also
+    those with a Check_MK service that is not OK, with their labels and
+    templates and a template suggested by similar hostnames. Only hosts
+    the current user may see.
+    """
+    # pylint: disable=import-outside-toplevel
+    from flask_login import current_user
+    from application.views.data_quality import filtered_host_query, iter_filtered_hosts
+    from .cmk2 import CMK2
+    cmk = CMK2(account_name)
+    monitored = _fetch_monitored_hosts(cmk)
+    services = _fetch_checkmk_services(cmk) if include_agent else {}
+    query = filtered_host_query()
+    ignored = {host.hostname for host, _attributes in iter_filtered_hosts('Checkmk', query)}
+    names = _template_name_map()
+    hosts = ((host.hostname, host.labels or {}, _template_names(host, names))
+             for host in query.only('hostname', 'labels', 'cmdb_templates')
+             .no_dereference().order_by('hostname')
+             if host.hostname not in ignored)
+    rows = select_unreachable(hosts, monitored, services, include_agent)
+    _add_suggestions(rows, names, current_user.template_scope())
+    return {'hosts': rows, 'total': len(monitored),
+            'attribute_key': DQ_ATTRIBUTE_KEY}
+
+
 def write_dq_attribute(values, name):
     """
     Write the attribute ``name`` with the value given per host in

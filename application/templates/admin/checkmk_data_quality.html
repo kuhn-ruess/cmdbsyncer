@@ -77,6 +77,9 @@
                                 {% if host.filtered %}
                                 <span class="badge badge-secondary">filtered</span>
                                 {% endif %}
+                                {% for problem in host.problems or [] %}
+                                <span class="badge badge-danger">{{ problem }}</span>
+                                {% endfor %}
                                 {% if host.cmk_name and host.cmk_name != host.name %}
                                 <br><small class="text-muted">in Checkmk {{ host.cmk_name }}</small>
                                 {% endif %}
@@ -398,6 +401,33 @@
             {{ dq_host_table(not_in_cmk, False, 'Labels', 'tag', 'review') }}
             {% else %}
             <p class="text-muted mb-0">Checkmk has every host of the Syncer.</p>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+
+    {% if unreachable %}
+    <div class="card app-card mb-4">
+        <div class="card-header">
+            Unreachable hosts in <strong>{{ selected_account }}</strong>
+            <span class="badge badge-warning ml-1">{{ unreachable.hosts | length }}</span>
+            <span class="text-muted">{{ unreachable.total }} hosts in Checkmk</span>
+        </div>
+        <div class="card-body">
+            {% if unreachable.hosts %}
+            <p class="text-muted">
+                Hosts of the Syncer the Checkmk Filter rules let through, that
+                Checkmk monitors as DOWN or UNREACHABLE (with the scan option also
+                those whose Check_MK service is not OK). Write a value to an
+                attribute of the ticked hosts: it is kept in the inventory of the
+                host as <code>{{ unreachable.attribute_key }}__&lt;name&gt;</code>, an
+                import does not replace it, and rules can use it. An empty value
+                removes it. Or give each host the template picked in its row, the
+                suggestion comes from the templates of hosts with a similar name.
+            </p>
+            {{ dq_host_table(unreachable, False, 'Labels', 'tag', 'unreachable') }}
+            {% else %}
+            <p class="text-muted mb-0">Checkmk reaches every host of the Syncer.</p>
             {% endif %}
         </div>
     </div>

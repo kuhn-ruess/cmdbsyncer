@@ -1,6 +1,6 @@
 """
-Smoke test: Checkmk Data Quality, Filtered Hosts in Checkmk and Hosts not in
-Checkmk. Lists the hosts
+Smoke test: Checkmk Data Quality, Filtered Hosts in Checkmk, Hosts not in
+Checkmk and Unreachable Hosts. Lists the hosts
 the Checkmk filter leaves out that Checkmk still has, suggests the template
 of hosts with similar names, writes the Checkmk folder to an attribute an
 import keeps and assigns the picked template.
@@ -97,6 +97,28 @@ for option, expected in ((False, ['web-ham01', 'web-ham02']),
 row = table.split('value="web-ham01"')[1].split('</tr>')[0]
 eq('<option value="tpl_db"\\n                                        selected' in row, True,
    'a listed host gets the template of the other listed host with a similar name')
+
+# Unreachable Hosts: DOWN or UNREACHABLE, filtered ones never, agent with the option
+data_quality._fetch_monitored_hosts = lambda _cmk: {
+    'web-ber01': {'state': 1, 'contact_groups': []},
+    'WEB-HAM01': {'state': 1, 'contact_groups': []},
+    'web-ham02': {'state': 0, 'contact_groups': []},
+    'db-ber01': {'state': 2, 'contact_groups': []},
+}
+data_quality._fetch_checkmk_services = lambda _cmk: {
+    'web-ham02': {'state': 2, 'output': 'timeout'},
+}
+down = '/admin/checkmk_dq_unreachable/'
+for option, expected in ((False, ['db-ber01', 'web-ham01']),
+                         (True, ['db-ber01', 'web-ham01', 'web-ham02'])):
+    data = {'account': 'cmk', 'csrf_token': csrf(down)}
+    if option:
+        data['include_agent'] = '1'
+    table = check(down + 'scan', 200, method='post', data=data) \
+        .get_data(as_text=True).split('<tbody>')[1].split('</tbody>')[0]
+    eq(sorted(name for name in ('web-ber01', 'web-ham01', 'web-ham02', 'db-ber01')
+              if f'value="{name}"' in table),
+       expected, f'unreachable hosts, Check_MK service included: {option}')
 print('FILTERED_IN_CMK_OK')
 '''
 

@@ -3879,7 +3879,8 @@ class CheckmkDataQualityView(_DataQualityAccess, BaseView):
             report=report,
             templates=cmdb_template_names(self._template_scope())
             if report or any((extra or {}).get(key) for key in
-                             ('not_in_syncer', 'filtered_in_cmk', 'not_in_cmk')) else [],
+                             ('not_in_syncer', 'filtered_in_cmk', 'not_in_cmk',
+                              'unreachable')) else [],
             **(extra or {}))
 
     @staticmethod
@@ -4178,6 +4179,22 @@ class CheckmkNotInCmkScanView(_HostTableScanView):
                      'similar names.',
             'options': {'include_filtered':
                         'Also hosts the Checkmk Filter rules leave out'}}
+
+
+class CheckmkUnreachableScanView(_HostTableScanView):
+    """
+    The Syncer hosts Checkmk monitors as not reachable: write an attribute
+    to them, give them a template.
+    """
+    scan = {'finder': 'find_unreachable_hosts', 'key': 'unreachable',
+            'title': 'Unreachable Hosts', 'icon': 'fa-chain-broken',
+            'intro': 'Lists the hosts of the Syncer the Checkmk Filter rules '
+                     'let through that the Checkmk account monitors as DOWN or '
+                     'UNREACHABLE. An attribute can be written to them, and they '
+                     'can get a template; a template is suggested from hosts with '
+                     'similar names.',
+            'options': {'include_agent':
+                        'Also hosts whose Check_MK service is not OK'}}
 
 
 class CheckmkFolderPermissionsCleanupView(BaseView):
