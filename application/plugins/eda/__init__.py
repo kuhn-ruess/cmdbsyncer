@@ -79,4 +79,29 @@ def cli_debug_host(hostname, debug):  # pylint: disable=unused-argument
 #.
 
 
+#   .-- GUI debug
+def get_eda_debug_data(hostname):
+    """
+    The host debug page: (attributes, outcomes, rule_logs) like the other
+    targets. Outcomes are the events the host would send, with masked
+    secrets, keyed by rule and event. Nothing is sent or recorded.
+    """
+    db_host = Host.objects(hostname=hostname).first()
+    if not db_host:
+        return None, None, None
+    sender = EdaSender(False)
+    sender.actions.debug = True
+    attributes = sender.get_attributes(db_host, False)
+    outcomes = {}
+    if attributes:
+        events = sender.actions.get_outcomes(
+            db_host, attributes['all'], use_cache=False).get('events', [])
+        for event in events:
+            key = f"{event['rule_name']} | {event['event']}"
+            outcomes[key] = (f"Error: {event['error']}" if event['error']
+                             else build_payload(hostname, event, shown=True))
+    return attributes, outcomes, {'actions': sender.actions.debug_result()}
+#.
+
+
 register_cronjob('EDA: Send Events', send_events)
