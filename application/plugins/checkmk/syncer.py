@@ -181,6 +181,8 @@ class SyncCMK2(CMK2):
         self.num_created = 0
         self.num_updated = 0
         self.num_deleted = 0
+        # Delete even more hosts than dont_delete_hosts_if_more_then allows
+        self.force_delete = False
         # Set when sending a failed bulk request host by host did not help
         self.bulk_fallback_stopped = False
         # Lazy per-run map of Project name -> allows this
@@ -831,6 +833,17 @@ class SyncCMK2(CMK2):
             self.filter = host_filter
         return keep
 
+    def in_dont_delete_folder(self, host_data):
+        """
+        Whether the Checkmk host lies in one of the folders of the account
+        option dont_delete_hosts_in_folders, subfolders included.
+        """
+        folders = (self.config.get('dont_delete_hosts_in_folders') or '').strip()
+        if not folders.strip(', '):
+            return False
+        folder = (host_data.get('extensions') or {}).get('folder') or '/'
+        return folder_within_scope(folder, folders)
+
     # pylint: disable-next=too-many-branches
     def cleanup_hosts(self):
         """
@@ -854,6 +867,12 @@ class SyncCMK2(CMK2):
             if host_labels.get('cmdb_syncer') == self.account_id:
                 if host not in synced_hosts:
                     delete_list.append(host)
+        in_kept_folder = {host for host in delete_list
+                          if self.in_dont_delete_folder(self.checkmk_hosts[host])}
+        for host in sorted(in_kept_folder):
+            print(f"{CC.OKBLUE} *{CC.ENDC} Keeping host {host}: its folder is in "
+                  f"dont_delete_hosts_in_folders")
+        delete_list = [host for host in delete_list if host not in in_kept_folder]
         kept = self.hosts_not_to_delete(delete_list)
         for host in kept:
             print(f"{CC.OKBLUE} *{CC.ENDC} Keeping host {host}: Don't Delete")
@@ -862,7 +881,10 @@ class SyncCMK2(CMK2):
             print(f"{CC.WARNING} *{CC.ENDC} Going to Delete host {host}")
 
         if delete_limit := self.config.get('dont_delete_hosts_if_more_then'):
-            if len(delete_list) > int(delete_limit):
+            if self.force_delete and len(delete_list) > int(delete_limit):
+                print(f"{CC.WARNING} *{CC.ENDC} Deleting {len(delete_list)} hosts despite "
+                      f"the limit of {delete_limit}: --force-delete")
+            elif len(delete_list) > int(delete_limit):
                 print(f"{CC.WARNING} *{CC.ENDC} Not deleting {len(delete_list)} hosts, "\
                       f"because limit is set to {delete_limit}")
                 self.log_details.append(('error', f"Not deleting {len(delete_list)} hosts, "\

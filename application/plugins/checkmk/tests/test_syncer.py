@@ -370,6 +370,42 @@ class TestSyncCMK2(unittest.TestCase):
         print_calls = [call[0][0] for call in mock_print.call_args_list]
         self.assertTrue(any('Not deleting 3 hosts' in call for call in print_calls))
 
+    @patch('application.plugins.checkmk.syncer.Host')
+    @patch('application.plugins.checkmk.syncer.app')
+    @patch('application.plugins.checkmk.syncer.CC')
+    @patch('builtins.print')
+    def test_cleanup_hosts_dont_delete_folders_and_force(self, _mock_print, mock_cc,
+                                                         mock_app, mock_host):
+        """
+        Hosts in a folder of dont_delete_hosts_in_folders stay, subfolders
+        included; force_delete deletes the rest beyond the limit
+        """
+        mock_app.config = {**self.mock_app_config, 'CMK_DONT_DELETE_HOSTS': False}
+        mock_cc.OKBLUE = mock_cc.ENDC = mock_cc.WARNING = ''
+        mock_host.objects.return_value = []
+        self.syncer.config = {'dont_delete_hosts_in_folders': '/manual, other',
+                              'dont_delete_hosts_if_more_then': '1'}
+        self.syncer.synced_hosts = []
+        self.syncer.failed_hosts = []
+        self.syncer.force_delete = True
+
+        def host(folder):
+            return {'extensions': {'folder': folder, 'attributes':
+                    {'labels': {'cmdb_syncer': 'test_account_123'}}}}
+        self.syncer.checkmk_hosts = {
+            'srv01': host('/manual'), 'srv02': host('~manual~linux'),
+            'srv03': host('/other'), 'srv04': host('/linux'),
+            'srv05': host('/manualx'), 'srv06': host('/'),
+        }
+        sent = []
+        with patch.object(self.syncer, 'request',
+                          side_effect=lambda _url, data=None, **_kw: sent.append(data)
+                          or ({}, {})):
+            self.syncer.cleanup_hosts()
+
+        self.assertEqual(sorted(sum((d['entries'] for d in sent), [])),
+                         ['srv04', 'srv05', 'srv06'])
+
     def test_handle_host_success(self):
         """Test handle_host with successful processing"""
         mock_host = Mock()

@@ -142,7 +142,9 @@ def show_labels():
 #.
 #   .-- Command: Export Hosts
 @exclusive_per_account('Checkmk: Export Hosts')
-def _inner_export_hosts(account, limit=False, debug=False, dry_run=False, save_requests=False):
+# pylint: disable-next=too-many-arguments
+def _inner_export_hosts(account, limit=False, debug=False, dry_run=False, save_requests=False,
+                        *, force_delete=False):
     syncer = None
     try:
         from .syncer import SyncCMK2
@@ -151,6 +153,7 @@ def _inner_export_hosts(account, limit=False, debug=False, dry_run=False, save_r
         syncer.dry_run = dry_run
         syncer.debug = debug
         syncer.save_requests = save_requests
+        syncer.force_delete = force_delete
         if limit:
             syncer.config['limit_by_hostnames'] = limit
 
@@ -182,7 +185,11 @@ def _inner_export_hosts(account, limit=False, debug=False, dry_run=False, save_r
 @click.option("--debug", default=False, is_flag=True)
 @click.option("--dry-run", default=False, is_flag=True)
 @click.option("--save-requests", default='')
-def export_hosts(account, limit, debug, dry_run, save_requests):
+@click.option("--force-delete", default=False, is_flag=True,
+              help="Delete the hosts even when they are more than "
+                   "dont_delete_hosts_if_more_then allows.")
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments
+def export_hosts(account, limit, debug, dry_run, save_requests, force_delete):
     """
     Export Hosts to Checkmk
 
@@ -194,7 +201,8 @@ def export_hosts(account, limit, debug, dry_run, save_requests):
         limit (list): Comma separted list of Hosts
     """
 
-    _inner_export_hosts(account, limit, debug, dry_run, save_requests)
+    _inner_export_hosts(account, limit, debug, dry_run, save_requests,
+                        force_delete=force_delete)
 #.
 #   .-- Command: Host Debug
 
