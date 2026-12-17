@@ -14,7 +14,7 @@ from wtforms import HiddenField, StringField, TextAreaField
 from wtforms.validators import ValidationError
 
 from application.helpers.get_account import mask_account_secrets
-from application.helpers.json_highlight import json_highlight
+from application.helpers.code_highlight import json_highlight, yaml_highlight
 from application.helpers.syncer_jinja import check_jinja_syntax
 from application.models.account import Account
 from application.modules.rule.views import (
@@ -40,9 +40,9 @@ def _render_eda_outcomes(_view, _context, model, _name):
     for entry in model.outcomes:
         extra = ""
         if entry.payload:
-            extra = f'<pre class="syncer-code">{escape(entry.payload)}</pre>'
+            extra = yaml_highlight(entry.payload)
         elif entry.extra_vars:
-            extra = f'<pre class="syncer-code">{escape(entry.extra_vars)}</pre>'
+            extra = yaml_highlight(entry.extra_vars)
         html += f'''
             <div class="card">
               <div class="card-body">
