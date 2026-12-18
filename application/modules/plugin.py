@@ -617,7 +617,7 @@ class Plugin():
                 save_fh.write(f"{method}||{url}||{payload}\n")
 
         if self.dry_run:
-            logger.info(f"Body: {pformat(data)}")
+            logger.info(f"Body: {pformat(data and _redact_payload({'data': data})['data'])}")
             Struct = namedtuple('response', ['status_code', 'headers', 'json'])
             json_obj = lambda: {}
             # GET and explicitly read-only requests (e.g. a search/query POST)

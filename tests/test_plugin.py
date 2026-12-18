@@ -440,6 +440,24 @@ class TestPlugin(unittest.TestCase):
         self.assertEqual(result.headers, {})
 
     @patch('application.modules.plugin.app')
+    @patch('application.modules.plugin.logger')
+    def test_inner_request_dry_run_masks_body(self, mock_logger, mock_app):
+        mock_app.config = self.mock_app_config
+
+        plugin = Plugin()
+        plugin.dry_run = True
+        for data in ({'grant_type': 'password', 'client_secret': 'cs-SECRET',
+                      'password': 'pw-SECRET'},
+                     'grant_type=password&client_secret=cs-SECRET',
+                     b'client_secret=cs-SECRET'):
+            mock_logger.reset_mock()
+            plugin.inner_request('POST', 'http://example.com/token', data=data)
+            logged = ' '.join(str(c) for c in mock_logger.info.call_args_list)
+            self.assertIn('Body:', logged)
+            self.assertNotIn('SECRET', logged)
+            self.assertIn('REDACTED', logged)
+
+    @patch('application.modules.plugin.app')
     @patch('application.modules.plugin.CustomAttributeRule')
     @patch('application.modules.plugin.CustomAttributeRuleModel')
     def test_init_custom_attributes(
