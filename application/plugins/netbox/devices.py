@@ -138,7 +138,8 @@ class SyncDevices(SyncNetbox):
 
             task2 = progress.add_task("Cleanup netbox", total=None)
             for device in current_netbox_devices.filter(cf_cmdbsyncer_id=str(self.account_id)):
-                if str(device.status) == 'Decommissioning':
+                if str(device.status) == 'Decommissioning' \
+                        or not self.created_by_this_account(device):
                     continue
                 if device.name not in found_hosts:
                     self.console(f"* Set Inactive for {device.name}")

@@ -16,6 +16,7 @@ DECOMMISSION = {'status': 'decommissioning'}
 def netbox_object(name):
     item = MagicMock(status='Active')
     item.name = name
+    item.custom_fields = {'cmdbsyncer_id': 'acc1'}
 
     def update(payload):
         if name == 'api-error' and payload != DECOMMISSION:
