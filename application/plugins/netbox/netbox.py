@@ -231,6 +231,9 @@ class SyncNetbox(Plugin):
                         current_field = current_custom[field]
                     else:
                         logger.debug(f"Field not found in {current_custom}")
+                    if isinstance(current_field, dict) and 'value' in current_field:
+                        # Netbox 4.7+ returns select fields as {'value': ..., 'label': ...}
+                        current_field = current_field['value']
 
                     if field_data.get('is_list'):
                         if not current_field:
