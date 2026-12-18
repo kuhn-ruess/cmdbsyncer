@@ -911,14 +911,14 @@ _try_load_real_module(
 
 
 # --- ServiceNow plugin modules -----------------------------------------------
-# syncer.py holds the Table API request the import and the query view share.
+# syncer.py holds the Table API request the import, the export and the query
+# view share.
 _helpers_inventory = _stub_package("application.helpers.inventory")
 _helpers_inventory.run_inventory = MagicMock(name="stub.run_inventory")
-_stub_package("application.plugins.servicenow", path=[])
-_try_load_real_module(
-    "application.plugins.servicenow.syncer",
-    os.path.join("plugins", "servicenow", "syncer.py"),
-)
+_stub_package("application.plugins.servicenow", path=[]).get_servicenow_debug_data = MagicMock()
+for _name in ("syncer", "export"):
+    _try_load_real_module(f"application.plugins.servicenow.{_name}",
+                          os.path.join("plugins", "servicenow", f"{_name}.py"))
 
 
 # --- Jira Cloud plugin modules -----------------------------------------------

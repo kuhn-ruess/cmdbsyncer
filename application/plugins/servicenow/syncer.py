@@ -1,7 +1,9 @@
 """
 Import objects from ServiceNow
 """
+# pylint: disable=too-many-lines
 import re
+import time
 
 from requests.exceptions import RequestException
 from requests.auth import HTTPBasicAuth
@@ -18,8 +20,25 @@ class ServiceNowError(Exception):
     """Raised on ServiceNow API errors."""
 
 
+class AuthError(ServiceNowError):
+    """ServiceNow refused the credentials of the account."""
+
+
 # Headers of every Table API request
 REQUEST_HEADERS = {'Accept': 'application/json'}
+
+AUTH_BASIC = 'basic'
+AUTH_OAUTH_CLIENT_CREDENTIALS = 'oauth_client_credentials'
+AUTH_TYPES = (AUTH_BASIC, AUTH_OAUTH_CLIENT_CREDENTIALS)
+
+# A throttled request (429) was refused and is safe to repeat. A busy
+# node (503) may have done the work before answering, so only a read is
+# repeated then. How often, and the longest Retry-After waited for.
+RETRY_ATTEMPTS = 3
+RETRY_MAX_WAIT = 30
+
+# Prefix of the correlation_id the export stamps on the CIs it creates
+DEFAULT_CORRELATION_PREFIX = 'cmdbsyncer:'
 
 # How many records are read before the spinner says so again. A table of
 # a large instance has hundreds of thousands of them, so the update must
@@ -80,6 +99,30 @@ def answer_excerpt(response, length=300):
     if len(text) > length:
         text = text[:length] + ' …'
     return text or '(empty answer)'
+
+
+def no_json_message(response):
+    """
+    The error of an answer that is no JSON: the request never reached the
+    Table API — a wrong instance address, a path already in the address,
+    or something in front of the instance answering instead.
+    """
+    return (f"{response.status_code} from {response.url} — the answer is no JSON, "
+            f"so nothing answers the Table API under this path. Check the address "
+            f"and the API path of the account: a plain instance uses "
+            f"https://instance.service-now.com with /api/now, a gateway in front "
+            f"of it uses its own context path. Answer: {answer_excerpt(response)}")
+
+
+def retry_wait(response, attempt):
+    """
+    Seconds to wait before repeating a request: its Retry-After in
+    seconds, else a doubling backoff.
+    """
+    try:
+        return max(float(response.headers.get('Retry-After')), 0)
+    except (AttributeError, TypeError, ValueError):
+        return 2 ** attempt
 
 
 # The table ServiceNow keeps its CI relationships in, and the matcher
@@ -341,12 +384,15 @@ def parse_inventorize_tables(value):
     return tables
 
 
-class SyncServiceNow(Plugin):
+class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
     """
     ServiceNow sync options
     """
 
     name = "ServiceNow: Import hosts"
+
+    # The OAuth token of this run, see _oauth_token
+    _token = None
 
 #   .-- Flatten a record
     @staticmethod
@@ -393,6 +439,127 @@ class SyncServiceNow(Plugin):
         if api_path:
             return f"{address}/{api_path}/table/{table}"
         return f"{address}/table/{table}"
+
+    @property
+    def auth_type(self):
+        """ basic or oauth_client_credentials, basic when the account sets none """
+        value = str(self.config.get('auth_type') or AUTH_BASIC).strip().lower()
+        if value not in AUTH_TYPES:
+            raise ServiceNowError(f"Unknown auth_type '{value}', use "
+                                  f"{' or '.join(AUTH_TYPES)}")
+        return value
+
+    def _oauth_token(self, renew=False):
+        """
+        The OAuth access token of the client credentials grant, fetched
+        once per run. read_only, so a dry run gets a real token too.
+        Client id in oauth_client_id, client secret in the password.
+        """
+        if self._token and not renew:
+            return self._token
+        address = self.config['address'].rstrip('/')
+        path = str(self.config.get('oauth_token_path') or '/oauth_token.do').strip()
+        url = f"{address}/{path.lstrip('/')}"
+        form = {'grant_type': 'client_credentials',
+                'client_id': str(self.config.get('oauth_client_id') or '').strip(),
+                'client_secret': self.config.get('password') or ''}
+        if not form['client_id'] or not form['client_secret']:
+            raise AuthError("auth_type oauth_client_credentials needs oauth_client_id and "
+                            "the client secret in the password of the account")
+        try:
+            response = self.inner_request('POST', url=url, data=form, read_only=True,
+                                          headers=REQUEST_HEADERS)
+        except RequestException as error:
+            raise ServiceNowError(f"Could not reach ServiceNow: {error}") from error
+        try:
+            token = response.json().get('access_token')
+        except (ValueError, AttributeError):
+            token = None
+        if response.status_code >= 400 or not token:
+            raise AuthError(
+                f"{response.status_code} from {url}: no OAuth token for client "
+                f"{form['client_id']} — check client id and secret, the OAuth Application "
+                f"User of the client and the system property "
+                f"glide.oauth.inbound.client.credential.grant_type.enabled. "
+                f"Answer: {answer_excerpt(response)}")
+        self._token = token
+        return token
+
+    def api_request(self, method, url, params=None, json=None):
+        """
+        One request to the Table API with the credentials of the account,
+        through inner_request, so dry run, certificate check, proxy and
+        timeouts of the account apply. Returns the response of a success.
+
+        A refused OAuth token is renewed once, then a 401 raises AuthError.
+        A 429 is repeated after its Retry-After, a 503 only for a GET —
+        a write may already be done. Any other error raises ServiceNowError.
+        """
+        renewed = False
+        attempt = 0
+        while True:
+            headers = dict(REQUEST_HEADERS)
+            kwargs = {'url': url, 'headers': headers, 'params': params}
+            if json is not None:
+                kwargs['json'] = json
+            if self.auth_type == AUTH_OAUTH_CLIENT_CREDENTIALS:
+                headers['Authorization'] = f"Bearer {self._oauth_token(renew=renewed)}"
+            else:
+                kwargs['auth'] = HTTPBasicAuth(self.config['username'], self.config['password'])
+            try:
+                response = self.inner_request(method, **kwargs)
+            except RequestException as error:
+                raise ServiceNowError(f"Could not reach ServiceNow: {error}") from error
+
+            # Kept for the query view, which shows what is left of the quota
+            self.last_rate_limit = rate_limit_info(response)
+            status = response.status_code
+            if status == 401 and not renewed and self.auth_type != AUTH_BASIC:
+                renewed = True
+                continue
+            if (status == 429 or (status == 503 and method.upper() == 'GET')) \
+                    and attempt < RETRY_ATTEMPTS \
+                    and (wait := retry_wait(response, attempt)) <= RETRY_MAX_WAIT:
+                attempt += 1
+                print(f"{CC.WARNING} -- {CC.ENDC}ServiceNow answered {status}, "
+                      f"try {attempt} of {RETRY_ATTEMPTS} again in {wait:g}s")
+                time.sleep(wait)
+                continue
+            if status < 400:
+                return response
+            raise self._request_error(response)
+
+    def _request_error(self, response):
+        """
+        The ServiceNowError of an answer that is no success
+        """
+        limits = rate_limit_hint(response)
+        if response.status_code == 429:
+            return ServiceNowError(
+                f"429 from {response.url}: ServiceNow is rate limiting this account"
+                f"{limits}. Wait for the reset, lower sysparm_limit so a run does "
+                f"fewer requests, or raise the limit of the inbound REST rule. "
+                f"Answer: {answer_excerpt(response)}")
+        if response.status_code == 401:
+            # The body is the difference between wrong credentials, a
+            # locked user and a gateway that answers 401 while throttling
+            return AuthError(
+                f"401 from {response.url}: invalid login for ServiceNow — check "
+                f"the credentials of the account ({self.auth_type}) and the roles of "
+                f"the user{limits}. Answer: {answer_excerpt(response)}")
+        try:
+            payload = response.json()
+        except ValueError:
+            return ServiceNowError(no_json_message(response))
+        error_payload = payload.get('error') if isinstance(payload, dict) else None
+        if not error_payload:
+            return ServiceNowError(f"{response.status_code} from {response.url}{limits}: "
+                                   f"{answer_excerpt(response)}")
+        message = error_payload.get('message', error_payload) \
+                    if isinstance(error_payload, dict) else error_payload
+        detail = error_payload.get('detail') if isinstance(error_payload, dict) else ''
+        return ServiceNowError(f"{response.status_code} from {response.url}{limits}: "
+                               f"{message}{' — ' + detail if detail else ''}")
 
     def page_size(self):
         """
@@ -454,61 +621,13 @@ class SyncServiceNow(Plugin):
         """
         Records of one Table API request, see read_page
         """
-        auth = HTTPBasicAuth(self.config['username'], self.config['password'])
-        try:
-            response = self.inner_request(
-                'GET', url=self.table_url(table), params=params, auth=auth,
-                headers=REQUEST_HEADERS,
-            )
-        except RequestException as error:
-            raise ServiceNowError(f"Could not reach ServiceNow: {error}") from error
-
-        # Kept for the query view, which shows what is left of the quota
-        self.last_rate_limit = rate_limit_info(response)
-        limits = rate_limit_hint(response)
-
-        if response.status_code == 429:
-            raise ServiceNowError(
-                f"429 from {response.url}: ServiceNow is rate limiting this account"
-                f"{limits}. Wait for the reset, lower sysparm_limit so a run does "
-                f"fewer requests, or raise the limit of the inbound REST rule. "
-                f"Answer: {answer_excerpt(response)}")
-
-        if response.status_code == 401:
-            # The body is the difference between wrong credentials, a
-            # locked user and a gateway that answers 401 while throttling
-            raise ServiceNowError(
-                f"401 from {response.url}: invalid login for ServiceNow — check "
-                f"username, password and the roles of the user{limits}. "
-                f"Answer: {answer_excerpt(response)}")
-
+        response = self.api_request('GET', self.table_url(table), params=params)
         try:
             payload = response.json()
         except ValueError as error:
-            # No JSON means the request never reached the Table API: a
-            # wrong instance address, a path already in the address, or
-            # something in front of the instance answering instead.
-            raise ServiceNowError(
-                f"{response.status_code} from {response.url} — the answer is no JSON, "
-                f"so nothing answers the Table API under this path. Check the address "
-                f"and the API path of the account: a plain instance uses "
-                f"https://instance.service-now.com with /api/now, a gateway in front "
-                f"of it uses its own context path. Answer: "
-                f"{answer_excerpt(response)}") from error
-
+            raise ServiceNowError(no_json_message(response)) from error
         if 'error' in payload:
-            error_payload = payload['error']
-            message = error_payload.get('message', error_payload) \
-                        if isinstance(error_payload, dict) else error_payload
-            detail = error_payload.get('detail') if isinstance(error_payload, dict) else ''
-            raise ServiceNowError(f"{response.status_code} from {response.url}{limits}: "
-                                  f"{message}{' — ' + detail if detail else ''}")
-
-        if not response.ok:
-            raise ServiceNowError(
-                f"{response.status_code} from {response.url}{limits}: "
-                f"{answer_excerpt(response)}")
-
+            raise self._request_error(response)
         return payload.get('result', [])
 
 #.
@@ -931,7 +1050,8 @@ class SyncServiceNow(Plugin):
             labels = record['labels']
             shown = not asked or 'sys_id' in asked
             record['sys_id'] = labels.get('sys_id', '') if shown else labels.pop('sys_id', '')
-            record['hostname'] = ', '.join(self.record_hostnames(labels))
+            record['hostname'] = '' if self.own_record(labels) else \
+                ', '.join(self.record_hostnames(labels))
         return {
             'urls': [self.table_url(x) for x in split_tables(tables)],
             'params': params,
@@ -1001,6 +1121,29 @@ class SyncServiceNow(Plugin):
         return fields
 
 #.
+#   .-- Records the Syncer exported itself
+    def correlation_prefix(self):
+        """ The prefix of the correlation_id of an exported CI """
+        return str(self.config.get('export_correlation_prefix') or '').strip() \
+            or DEFAULT_CORRELATION_PREFIX
+
+    def excludes_own_records(self):
+        """
+        Whether the import leaves out the CIs an export of this Syncer
+        created, on unless the account switches it off
+        """
+        return str(self.config.get('import_exclude_own_records', True)).strip().lower() \
+            not in ('', 'false', '0', 'no', 'off', 'none')
+
+    def own_record(self, labels):
+        """
+        True for a record an export of this Syncer created, by the
+        prefix of its correlation_id
+        """
+        return self.excludes_own_records() and \
+            str(labels.get('correlation_id') or '').startswith(self.correlation_prefix())
+
+#.
 #   .-- Import hosts
     def import_hosts(self):
         """
@@ -1014,9 +1157,20 @@ class SyncServiceNow(Plugin):
             print(f"{CC.OKGREEN} -- {CC.ENDC}ServiceNow: Processing table {table}")
             count = 0
             unnamed = 0
+            own = 0
+            # The own-record check needs the correlation_id, also when the
+            # account asks for a field list without it
+            fields = split_tables(self.config.get('sysparm_fields'))
+            added = self.excludes_own_records() and fields and 'correlation_id' not in fields
 
-            for record in self.get_table(table):
+            for record in self.get_table(
+                    table, fields=','.join(fields + ['correlation_id']) if added else None):
                 labels = self.flatten_record(record)
+                if self.own_record(labels):
+                    own += 1
+                    continue
+                if added:
+                    labels.pop('correlation_id', None)
 
                 hostnames = self.record_hostnames(labels)
                 if not hostnames:
@@ -1031,8 +1185,11 @@ class SyncServiceNow(Plugin):
                     else:
                         print(f"{CC.WARNING} * {CC.ENDC} Managed by different master")
 
+            if own:
+                self.log_details.append(('skipped_own_records', f"{table}: {own} records"))
             if unnamed:
                 # One entry per table, a line per record floods the log.
                 self.log_details.append(
                     ('skipped_without_hostname', f"{table}: {unnamed} records"))
-            print(f"{CC.OKGREEN} -- {CC.ENDC}Imported {count} objects from {table}\n")
+            skipped = f", left out {own} created by this Syncer" if own else ''
+            print(f"{CC.OKGREEN} -- {CC.ENDC}Imported {count} objects from {table}{skipped}\n")
