@@ -49,6 +49,10 @@ class NetboxVariableRule(Rule):
             if field == 'update_optout':
                 fields = [str(x).strip() for x in action_param.split(',')]
                 outcomes['do_not_update_keys'] += fields
+            elif field == 'ignore_host':
+                # The export checks this key, as a device field it never
+                # stopped the device from being written
+                outcomes['ignore_host'] = True
             elif field == 'custom_field':
                 try:
                     new_value  = render_jinja(action_param, mode="nullify", **self.attributes)
