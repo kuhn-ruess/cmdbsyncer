@@ -175,7 +175,8 @@ class SyncVirtualMachines(SyncNetbox):
 
             task2 = progress.add_task("Cleanup netbox", total=None)
             for vm in current_nb_objects.filter(cf_cmdbsyncer_id=str(self.account_id)):
-                if str(vm.status) == 'Decommissioning':
+                if str(vm.status) == 'Decommissioning' \
+                        or not self.created_by_this_account(vm):
                     continue
                 if vm.name not in found_hosts:
                     self.console(f"* Set Decommissioning for {vm.name}")

@@ -143,6 +143,16 @@ class SyncNetbox(Plugin):
         logger.debug(f"B11) Returning original Value {field_value}")
         return field_value
 #.
+    def created_by_this_account(self, nb_object):
+        """
+        Whether this account exported a Netbox object, by its custom
+        field cmdbsyncer_id. Netbox ignores the filter on a custom field
+        that does not exist and returns every object, the cleanup must
+        not decommission those.
+        """
+        custom_fields = getattr(nb_object, 'custom_fields', None) or {}
+        return str(custom_fields.get('cmdbsyncer_id') or '') == str(self.account_id)
+
 #   . -- Get Update Keys
 
     def get_update_keys(self, current_obj, config, compare_ids=False):
