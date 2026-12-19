@@ -18,6 +18,7 @@ FLOW_MODES = (
     ('netbox_device', 'Netbox Device'),
     ('ansible_host', 'Ansible'),
     ('idoit_host', 'i-doit'),
+    ('servicenow_host', 'ServiceNow'),
     ('vmware_host', 'VMware'),
     ('jira_cloud_host', 'Jira Cloud'),
 )

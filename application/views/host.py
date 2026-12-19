@@ -41,6 +41,7 @@ from application.plugins.netbox import get_object_debug_data as netbox_object_de
 from application.plugins.ansible import get_ansible_debug_data as ansible_host_debug
 from application.plugins.ansible.models import AnsibleProject
 from application.plugins.idoit import get_idoit_debug_data as idoit_host_debug
+from application.plugins.servicenow import get_servicenow_debug_data as servicenow_host_debug
 from application.plugins.vmware import get_vmware_debug_data as vmware_host_debug
 from application.plugins.jira_cloud import get_jira_cloud_debug_data as jira_cloud_host_debug
 from application.plugins.eda import get_eda_debug_data as eda_host_debug
@@ -350,6 +351,7 @@ DEBUG_MODE_ROLES = {
     'netbox_object': 'netbox',
     'ansible_host': 'ansible',
     'idoit_host': 'idoit',
+    'servicenow_host': 'servicenow',
     'vmware_host': 'vmware',
     'jira_cloud_host': 'jira',
     'eda_host': 'ansible',
@@ -384,6 +386,7 @@ def _run_debug(hostname, mode, ansible_project):
         'netbox_object': netbox_object_debug,
         'ansible_host': ansible_host_debug,
         'idoit_host': idoit_host_debug,
+        'servicenow_host': servicenow_host_debug,
         'vmware_host': vmware_host_debug,
         'jira_cloud_host': jira_cloud_host_debug,
         'eda_host': eda_host_debug,
@@ -603,6 +606,10 @@ def _rule_base_urls(mode):
         'idoit_host': {
             'rewrite': 'idoitrewriteattributerule',
             'actions': 'idoitcustomattributes',
+        },
+        'servicenow_host': {
+            'rewrite': 'servicenowrewriteattributerule',
+            'actions': 'servicenowcustomattributes',
         },
         'vmware_host': {
             'rewrite': 'vmwarerewriteattributes',

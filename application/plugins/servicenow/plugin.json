@@ -25,7 +25,14 @@
         "inventorize_rewrite_parent": "",
         "verify_cert": "True",
         "ca_cert_chain": "",
-        "ca_root_cert": ""
+        "ca_root_cert": "",
+        "auth_type": "basic",
+        "oauth_client_id": "",
+        "oauth_token_path": "/oauth_token.do",
+        "import_exclude_own_records": "True",
+        "export_default_class": "cmdb_ci_server",
+        "export_identifier_fields": "serial_number,correlation_id",
+        "export_correlation_prefix": "cmdbsyncer:"
     },
     "account_custom_field_help": {
         "api_path": "Path between the address and /table/<name>. /api/now for a plain instance; for an API gateway in front of it, its own context path — empty if the gateway offers the tables directly under the address.",
@@ -43,6 +50,13 @@
         "inventorize_fields": "Comma separated list of the fields read from the inventorized tables. Empty asks for every field; naming the handful that are wanted is the fastest way through a wide table. The matcher field has to be among them.",
         "inventorize_relation_types": "Relation types followed by the rel matcher, comma separated, e.g. Contains::Contained by. Empty reads every type of relation; the relationship table is narrowed to the class of the inventorized table either way.",
         "inventorize_host_label": "Host label holding the ServiceNow name, used to find the host a record references (default name) — a relation names ldom-s02 while the host may be ldom-s02.example.com. Empty matches the hostname directly.",
-        "inventorize_rewrite_parent": "Jinja template adapting the referenced name, used only for a CI no host carries under inventorize_host_label."
+        "inventorize_rewrite_parent": "Jinja template adapting the referenced name, used only for a CI no host carries under inventorize_host_label.",
+        "auth_type": "basic: username and password. oauth_client_credentials: an OAuth client of the instance, client id in oauth_client_id, client secret in the password field; the username stays empty.",
+        "oauth_client_id": "Client ID of the OAuth API endpoint (System OAuth > Application Registry), for auth_type oauth_client_credentials.",
+        "oauth_token_path": "Path of the OAuth token endpoint behind the address.",
+        "import_exclude_own_records": "The import leaves out the CIs an export of this Syncer created, those whose correlation_id starts with export_correlation_prefix, so hosts do not come back as duplicates.",
+        "export_default_class": "CI class (table) a host is exported to when no rule sets one, e.g. cmdb_ci_ip_switch or cmdb_ci_linux_server.",
+        "export_identifier_fields": "Fields an existing CI is looked up by when the host has no sys_id from an earlier run, comma separated, tried in order. Fields without a value for the host are skipped. Default serial_number,correlation_id: a renamed device keeps its CI. The correlation_id of a CI found this way is only set when it is empty or was created by this account.",
+        "export_correlation_prefix": "Start of the correlation_id of a created CI: <prefix><account>:<hostname>. Use the same prefix on all ServiceNow accounts of this Syncer, the import's own-record check matches on it."
     }
 }
