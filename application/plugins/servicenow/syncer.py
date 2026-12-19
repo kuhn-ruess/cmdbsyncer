@@ -466,11 +466,17 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         if not form['client_id'] or not form['client_secret']:
             raise AuthError("auth_type oauth_client_credentials needs oauth_client_id and "
                             "the client secret in the password of the account")
+        # read_only runs live in a dry run anyway; switching the dry run
+        # off for this request keeps the form with the client secret out
+        # of the body a dry run logs
+        dry_run, self.dry_run = self.dry_run, False
         try:
             response = self.inner_request('POST', url=url, data=form, read_only=True,
                                           headers=REQUEST_HEADERS)
         except RequestException as error:
             raise ServiceNowError(f"Could not reach ServiceNow: {error}") from error
+        finally:
+            self.dry_run = dry_run
         try:
             token = response.json().get('access_token')
         except (ValueError, AttributeError):

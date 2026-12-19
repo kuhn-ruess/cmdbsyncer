@@ -4,30 +4,47 @@ ServiceNow Export Rules
 """
 from ast import literal_eval
 
+import jinja2
+
 from application.helpers.syncer_jinja import render_jinja
 from application.modules.rule.rule import Rule
 
 
-def parse_field_param(rendered):
+def _dict_fields(param, render):
     """
-    The fields of a rendered snow_field parameter as a dict: either a
-    python dict literal, {'serial_number': 'X', 'location': 'Berlin'},
-    or a single field:value pair, serial_number:X. The value may
-    contain colons itself. Returns {} for something that is neither.
+    The fields of a dict literal parameter, its values rendered one by one
     """
-    rendered = (rendered or '').strip()
-    if not rendered:
+    try:
+        as_dict = literal_eval(param)
+    except (ValueError, SyntaxError, TypeError):
         return {}
-    if rendered.startswith('{'):
-        try:
-            as_dict = literal_eval(rendered)
-        except (ValueError, SyntaxError):
-            return {}
-        if not isinstance(as_dict, dict):
-            return {}
-        return {str(key).strip(): '' if value is None else str(value)
-                for key, value in as_dict.items() if str(key).strip()}
-    field, sep, value = rendered.partition(':')
+    if not isinstance(as_dict, dict):
+        return {}
+    return {str(key).strip(): '' if value is None else render(str(value))
+            for key, value in as_dict.items() if str(key).strip()}
+
+
+def parse_field_param(param, render):
+    """
+    The fields of a snow_field parameter as a dict: a single field:value
+    pair, serial_number:{{ serial }}, whose value may contain colons
+    itself, or a python dict literal, {'serial_number': '{{ serial }}',
+    'location': 'Berlin'}.
+
+    render(template) renders one template with the host attributes and
+    raises for an attribute the host does not have: the parameter then
+    sets no field at all. A dict is parsed before its values are
+    rendered, so a quote in an attribute value cannot add fields.
+    Returns {} for something that is neither.
+    """
+    param = (param or '').strip()
+    try:
+        # {{ … }}, {% … %} and {# … #} start a template, not a dict
+        if param.startswith('{') and param[1:2] not in ('{', '%', '#'):
+            return _dict_fields(param, render)
+        field, sep, value = render(param).partition(':') if param else ('', '', '')
+    except (jinja2.exceptions.TemplateError, TypeError, SyntaxError):
+        return {}
     if not sep or not field.strip():
         return {}
     return {field.strip(): value.strip()}
@@ -40,11 +57,11 @@ class ServiceNowVariableRule(Rule):
 
     name = "ServiceNow -> Export Rules"
 
-    def _render(self, hostname, param):
+    def _render(self, hostname, param, mode='nullify'):
         """
         Render one outcome parameter with the host attributes
         """
-        return render_jinja(param or '', mode='nullify', replace_newlines=False,
+        return render_jinja(param or '', mode=mode, replace_newlines=False,
                             _ctx={'HOSTNAME': hostname, **(self.attributes or {})})
 
     def add_outcomes(self, _rule, rule_outcomes, outcomes):
@@ -59,11 +76,10 @@ class ServiceNowVariableRule(Rule):
             action = outcome['action']
             param = outcome.get('param') or ''
             if action == 'snow_field':
-                # nullify: a template using an attribute the host does
-                # not have renders empty, so it sets no field at all
-                # instead of clearing it in ServiceNow
-                outcomes['snow_fields'].update(
-                    parse_field_param(self._render(hostname, param)))
+                # an attribute the host does not have sets no field at
+                # all instead of clearing it in ServiceNow
+                outcomes['snow_fields'].update(parse_field_param(
+                    param, lambda tpl: self._render(hostname, tpl, mode='raise')))
             elif action == 'snow_class':
                 if new_value := self._render(hostname, param).strip():
                     outcomes['snow_class'] = new_value

@@ -3,7 +3,8 @@ The ServiceNow export end to end: hosts and an Export Rule in the
 database, export_hosts against an in-memory ServiceNow behind
 requests. A CI found by an identifier keeps a correlation_id it has,
 the sys_id goes into the inventory, a second run writes nothing and a
-dry run neither.
+dry run neither. A quote in an attribute adds no field, and a dry run
+with OAuth does not log the client secret.
 
 See ``tests/web_smoke_helpers.py`` for why this needs a subprocess.
 """
@@ -14,6 +15,8 @@ from tests.web_smoke_helpers import HAVE_MONGOMOCK, SKIP_REASON, run_against_app
 
 SNIPPET = '''
 from unittest.mock import patch
+
+import application.modules.plugin as plugin_module
 
 import requests
 
@@ -29,16 +32,28 @@ account = Account(name='snow', type='servicenow', address='https://x.service-now
                                   value='correlation_id,serial_number')])
 account.set_password('secret')
 account.save()
+oauth = Account(name='snow-oauth', type='servicenow', address='https://x.service-now.com',
+                enabled=True, custom_fields=[
+                    CustomEntry(name='auth_type', value='oauth_client_credentials'),
+                    CustomEntry(name='oauth_client_id', value='cid'),
+                    CustomEntry(name='export_default_class', value='cmdb_ci_netgear')])
+oauth.set_password('client-secret-value')
+oauth.save()
 Account(name='netbox', type='netbox', address='https://nb', enabled=True).save()
 
+MODEL = "C9300', 'install_status': '7"
 for name, serial, source in (('sw1', 'SN1', 'netbox'), ('sw2', 'SN2', 'netbox'),
                              ('sw3', 'SN3', 'netbox'), ('ci1', 'SN4', 'snow')):
     Host(hostname=name, source_account_name=source, source_account_id=source,
-         labels={'serial': serial, 'site': 'Berlin'}).save()
+         labels={'serial': serial, 'site': 'Berlin',
+                 **({'model': MODEL} if name == 'sw1' else {})}).save()
 
 ServiceNowCustomAttributes(name='fields', condition_typ='anyway', enabled=True, outcomes=[
     ServiceNowOutcome(action='snow_field',
                       param="{'serial_number': '{{serial}}', 'location': '{{site}}'}")]).save()
+# only sw1 has a model: the others get no model_number at all
+ServiceNowCustomAttributes(name='model', condition_typ='anyway', enabled=True, outcomes=[
+    ServiceNowOutcome(action='snow_field', param="{'model_number': '{{model}}'}")]).save()
 ServiceNowCustomAttributes(name='list', condition_typ='anyway', enabled=True,
                            rule_source='list', list_source='hostname;serial\\nrow1;SN9\\n',
                            outcomes=[ServiceNowOutcome(action='snow_class',
@@ -63,7 +78,9 @@ class Answer:
 
 
 def fake_request(_session, method, url, **kwargs):
-    if kwargs.get('auth') is None:
+    if url.endswith('/oauth_token.do'):
+        return Answer({'access_token': 'tok'})
+    if kwargs.get('auth') is None and kwargs['headers'].get('Authorization') != 'Bearer tok':
         fail(f'{method} {url} without credentials')
     path = url.split('/api/now/table/')[1].split('/')
     records = table.setdefault(path[0], [])
@@ -83,7 +100,8 @@ with patch.object(requests.Session, 'request', fake_request):
     export_hosts('snow')
     eq(sorted(writes, key=repr), sorted([
         ('post', 'cmdb_ci_netgear', {'name': 'sw1', 'correlation_id': 'cmdbsyncer:snow:sw1',
-                                     'serial_number': 'SN1', 'location': 'Berlin'}),
+                                     'serial_number': 'SN1', 'location': 'Berlin',
+                                     'model_number': MODEL}),
         ('patch', 'cmdb_ci_netgear', {'location': 'Berlin'}),
         ('patch', 'cmdb_ci_netgear', {'correlation_id': 'cmdbsyncer:snow:sw3'}),
         ('post', 'cmdb_ci_ip_switch', {'name': 'row1',
@@ -105,6 +123,14 @@ with patch.object(requests.Session, 'request', fake_request):
     eq(writes, [], 'writes of a dry run')
     export_hosts('snow')
     eq(writes, [('patch', 'cmdb_ci_netgear', {'location': 'Rome'})], 'writes after a change')
+
+    writes.clear()
+    with patch.object(plugin_module, 'logger') as logger:
+        export_hosts('snow-oauth', dry_run=True)
+    eq(writes, [], 'writes of an OAuth dry run')
+    logged = repr(logger.mock_calls)
+    eq(('oauth_token.do' in logged, 'client-secret-value' in logged), (True, False),
+       'token request logged, client secret not')
 print('SERVICENOW_EXPORT_OK')
 '''
 
