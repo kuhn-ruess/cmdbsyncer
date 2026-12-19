@@ -303,12 +303,13 @@ class TestImportHosts(unittest.TestCase):
     def _import_record(record, **config):
         """
         The labels import_hosts stores per hostname, read from an
-        instance that answers with the asked fields only
+        instance that answers with the asked fields only, empty when
+        the record has no value
         """
         instance = syncer(tables='cmdb_ci', name='SNOW', **config)
         instance.log_details = []
         instance.read_page = lambda table, params: [
-            {key: record[key] for key in snow.split_tables(params['sysparm_fields'])}
+            {key: record.get(key, '') for key in snow.split_tables(params['sysparm_fields'])}
         ] if params.get('sysparm_offset', 0) == 0 else []
         stored = {}
 

@@ -80,7 +80,7 @@ class ServiceNowExport(SyncServiceNow):
     def identifier_fields(self):
         """ Fields an existing CI is looked up by, in order """
         fields = str(self.config.get('export_identifier_fields') or '').split(',')
-        return [x.strip() for x in fields if x.strip()] or ['serial_number', 'correlation_id']
+        return [x.strip() for x in fields if x.strip()] or ['correlation_id']
 
     @property
     def inventory_key(self):
@@ -289,6 +289,10 @@ class ServiceNowExport(SyncServiceNow):
         Export all hosts and list rule rows to ServiceNow. A refused
         login stops the run and is raised after the summary.
         """
+        if ':' in self.config['name']:
+            # The account name is part of the correlation_id, <prefix><account>:<host>
+            raise ServiceNowError(f"Account {self.config['name']}: a ServiceNow account "
+                                  "that exports must not have ':' in its name")
         db_objects = Host.objects_by_filter(self._export_filter())
         aborted = None
         try:

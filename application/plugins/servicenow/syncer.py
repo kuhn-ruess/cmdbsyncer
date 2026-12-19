@@ -12,6 +12,7 @@ from rich.progress import Progress, SpinnerColumn, TimeElapsedColumn
 from application.helpers.import_hostnames import import_hostnames, update_import_host
 from application.helpers.inventory import run_inventory
 from application.helpers.syncer_jinja import global_names
+from application.models.account import Account
 from application.models.host import Host
 from application.modules.debug import ColorCodes as CC
 from application.modules.plugin import Plugin
@@ -395,6 +396,8 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
 
     # The OAuth token of this run, see _oauth_token
     _token = None
+    # correlation_id prefixes of the own exports, see own_prefixes
+    _own_prefixes = None
 
 #   .-- Flatten a record
     @staticmethod
@@ -468,17 +471,11 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         if not form['client_id'] or not form['client_secret']:
             raise AuthError("auth_type oauth_client_credentials needs oauth_client_id and "
                             "the client secret in the password of the account")
-        # read_only runs live in a dry run anyway; switching the dry run
-        # off for this request keeps the form with the client secret out
-        # of the body a dry run logs
-        dry_run, self.dry_run = self.dry_run, False
         try:
             response = self.inner_request('POST', url=url, data=form, read_only=True,
                                           headers=REQUEST_HEADERS)
         except RequestException as error:
             raise ServiceNowError(f"Could not reach ServiceNow: {error}") from error
-        finally:
-            self.dry_run = dry_run
         try:
             token = response.json().get('access_token')
         except (ValueError, AttributeError):
@@ -1143,13 +1140,26 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         return str(self.config.get('import_exclude_own_records', True)).strip().lower() \
             not in ('', 'false', '0', 'no', 'off', 'none')
 
+    def own_prefixes(self):
+        """
+        The correlation_id prefixes of the CIs the ServiceNow accounts of
+        this Syncer export: <prefix><account>:. Only these, a CI someone
+        else marks with the prefix alone stays in the import.
+        """
+        if self._own_prefixes is None:
+            prefix = self.correlation_prefix()
+            self._own_prefixes = tuple(
+                f"{prefix}{name}:" for name in Account.objects(type='servicenow').scalar('name')
+                if name and ':' not in name)
+        return self._own_prefixes
+
     def own_record(self, labels):
         """
         True for a record an export of this Syncer created, by the
         prefix of its correlation_id
         """
         return self.excludes_own_records() and \
-            str(labels.get('correlation_id') or '').startswith(self.correlation_prefix())
+            str(labels.get('correlation_id') or '').startswith(self.own_prefixes())
 
 #.
 #   .-- Import hosts

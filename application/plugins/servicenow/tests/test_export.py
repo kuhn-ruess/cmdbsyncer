@@ -64,6 +64,9 @@ class FakeInstance:
         return Response(payload={'result': {'sys_id': record['sys_id']}})
 
 
+SERIAL_FIRST = 'serial_number,correlation_id'
+
+
 def exporter(instance, **config):
     """An export against a fake instance"""
     syncer = ServiceNowExport.__new__(ServiceNowExport)
@@ -189,15 +192,23 @@ class TestCorrelationId(unittest.TestCase):
 
 
 class TestSerialMatch(unittest.TestCase):
-    """The default identifiers find a CI by its serial first"""
+    """Identifiers serial_number,correlation_id find a CI by its serial first"""
 
     def _payload(self, syncer, hostname, serial='SN1'):
         return syncer.build_payload(hostname, {'snow_fields': {'serial_number': serial}})
 
+    def test_default_does_not_write_a_foreign_ci_with_the_serial(self):
+        instance = FakeInstance([{'sys_id': 'a1', 'name': 'other', 'serial_number': 'SN1',
+                                  'correlation_id': 'sccm-1'}])
+        syncer = exporter(instance, export_identifier_fields='')
+        syncer.export_table('sw1', self._payload(syncer, 'sw1'))
+        self.assertEqual([m for m, _ in instance.writes()], ['POST'])
+        self.assertEqual(instance.records[0]['name'], 'other')
+
     def test_renamed_host_keeps_its_ci(self):
         instance = FakeInstance([{'sys_id': 'a1', 'name': 'old', 'serial_number': 'SN1',
                                   'correlation_id': 'cmdbsyncer:snow:old'}])
-        syncer = exporter(instance, export_identifier_fields='')
+        syncer = exporter(instance, export_identifier_fields=SERIAL_FIRST)
         syncer.export_table('sw1', self._payload(syncer, 'sw1'))
         self.assertEqual(instance.writes(), [('PATCH', {
             'name': 'sw1', 'correlation_id': 'cmdbsyncer:snow:sw1'})])
@@ -205,14 +216,14 @@ class TestSerialMatch(unittest.TestCase):
     def test_serial_in_another_class_is_no_new_ci(self):
         instance = FakeInstance([{'sys_id': 'a1', 'serial_number': 'SN1',
                                   'sys_class_name': 'cmdb_ci_linux_server'}])
-        syncer = exporter(instance, export_identifier_fields='')
+        syncer = exporter(instance, export_identifier_fields=SERIAL_FIRST)
         with self.assertRaisesRegex(ServiceNowError, 'cmdb_ci_linux_server'):
             syncer.export_table('sw1', self._payload(syncer, 'sw1'))
         self.assertEqual(instance.writes(), [])
 
     def test_two_hosts_do_not_share_a_ci_in_one_run(self):
         instance = FakeInstance()
-        syncer = exporter(instance, export_identifier_fields='')
+        syncer = exporter(instance, export_identifier_fields=SERIAL_FIRST)
         syncer.export_table('sw1', self._payload(syncer, 'sw1'))
         with self.assertRaisesRegex(ServiceNowError, 'already written for sw1'):
             syncer.export_table('sw2', self._payload(syncer, 'sw2'))
@@ -255,7 +266,7 @@ class TestExportHosts(unittest.TestCase):
 
 
 class TestImportOwnRecords(unittest.TestCase):
-    """The import leaves out the CIs the export created"""
+    """The import leaves out the CIs the ServiceNow accounts exported, no others"""
 
     def test_import_skips_own_records(self):
         syncer = snow.SyncServiceNow.__new__(snow.SyncServiceNow)
@@ -264,14 +275,18 @@ class TestImportOwnRecords(unittest.TestCase):
         syncer.log_details = []
         syncer.get_table = MagicMock(return_value=[
             {'name': 'mine', 'correlation_id': 'nb-snow:mine'},
+            {'name': 'marked', 'correlation_id': 'nb-other:marked'},
             {'name': 'theirs', 'correlation_id': 'sccm-1'}])
+        accounts = MagicMock()
+        accounts.objects.return_value.scalar.return_value = ['snow', 'snow-import']
         with patch.object(snow, 'update_import_host', return_value=True) as update, \
                 patch.object(snow, 'Host', SimpleNamespace(get_host=lambda name: name)), \
+                patch.object(snow, 'Account', accounts), \
                 patch('builtins.print', lambda *_a, **_k: None):
             syncer.import_hosts()
         self.assertEqual(syncer.get_table.call_args.kwargs['fields'], 'name,correlation_id')
         self.assertEqual([(c.args[0], c.args[1]) for c in update.call_args_list],
-                         [('theirs', {'name': 'theirs'})])
+                         [('marked', {'name': 'marked'}), ('theirs', {'name': 'theirs'})])
 
 
 if __name__ == '__main__':
