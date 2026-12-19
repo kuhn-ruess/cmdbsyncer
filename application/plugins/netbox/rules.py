@@ -229,10 +229,6 @@ class NetboxIpamPrefixRule(NetboxVariableRule):
         Filter if labels match to a rule
         """
         outcomes.setdefault('prefixes', [])
-        sub_fields = [
-        ]
-        outcome_object = {}
-        outcome_subfields_object = {}
         rule_name = rule['name']
 
         outcome_selection, _ignorelist =\
@@ -241,13 +237,10 @@ class NetboxIpamPrefixRule(NetboxVariableRule):
 
         for entry in outcome_selection:
             outcome_object = {}
-            outcome_subfields_object = {}
             prefixes = []
             for key, value in entry.items():
                 if key == 'prefix':
                     prefixes = value
-                elif key in sub_fields:
-                    outcome_subfields_object[key] = {'value': value}
                 else:
                     outcome_object[key] = {'value': value}
 
@@ -258,8 +251,8 @@ class NetboxIpamPrefixRule(NetboxVariableRule):
                     new_object  = outcome_object.copy()
                     new_object['prefix'] = {'value': prefix}
                     outcomes['prefixes'].append({'fields': new_object,
-                                                   'sub_fields': outcome_subfields_object,
-                                                   'by_rule': rule_name})
+                                                 'sub_fields': {},
+                                                 'by_rule': rule_name})
         return outcomes
 #.
 #   . -- Interfaces
@@ -368,11 +361,8 @@ class NetboxContactRule(NetboxVariableRule):
             else:
                 new_value  = render_jinja(action_param, mode="nullify", **self.attributes).strip()
 
-                if action == 'email':
-                   if not '@' in new_value:
-                      continue
-                   if not new_value or new_value == '':
-                      continue
+                if action == 'email' and '@' not in new_value:
+                    continue
 
                 outcomes['fields'][action] = {'value': new_value}
         return outcomes
@@ -389,7 +379,6 @@ class NetboxDataflowRule(NetboxVariableRule):
         Filter if labels match to a rule
         """
         outcomes.setdefault('rules', [])
-        rule_name = rule['name']
         unique_fields = {}
         custom_fields = {}
         multiply_fields = []
@@ -424,22 +413,12 @@ class NetboxDataflowRule(NetboxVariableRule):
                 else:
                     unique_fields[field_name] = field_data
 
-        if multiply_fields:
-            for field in multiply_fields:
-                new_dict = field
-                new_dict.update(unique_fields)
-                outcome_object = {
-                    'rule': rule_name,
-                    'fields': new_dict,
-                    'custom_fields': custom_fields,
-                }
-                outcomes['rules'].append(outcome_object)
-        else:
-            outcome_object = {
-                'rule': rule_name,
-                'fields': unique_fields,
+        # One rule per expanded list value, each with the unique fields
+        for fields in [{**x, **unique_fields} for x in multiply_fields] or [unique_fields]:
+            outcomes['rules'].append({
+                'rule': rule['name'],
+                'fields': fields,
                 'custom_fields': custom_fields,
-            }
-            outcomes['rules'].append(outcome_object)
+            })
         return outcomes
 #.
