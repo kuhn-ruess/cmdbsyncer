@@ -132,7 +132,7 @@ def cli_export_hosts(account, debug, debug_rules, dry_run):
 #.
 
 
-#   .-- Debug Data — shared backend for CLI + HTML debug page
+#   .-- Debug Data: shared backend for CLI + HTML debug page
 def get_servicenow_debug_data(hostname):
     """
     Debug data of a host for the ServiceNow export:

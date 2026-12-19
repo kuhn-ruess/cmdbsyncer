@@ -57,7 +57,7 @@ SYS_ID_CHUNK = 50
 def read_progress():
     """
     The spinner a paged read runs under. The Table API never says how
-    many records are still to come, so there is no total to count to —
+    many records are still to come, so there is no total to count to,
     what the spinner shows is that the read is still going.
     """
     return Progress(SpinnerColumn(), *Progress.get_default_columns(), TimeElapsedColumn())
@@ -95,7 +95,7 @@ def answer_excerpt(response, length=300):
     The beginning of an answer as one readable line.
 
     An instance that does not answer with JSON answers with a login page
-    or a proxy error instead — the start of it is what says which of the
+    or a proxy error instead, the start of it is what says which of the
     two it is, so it belongs in the error message.
     """
     text = ' '.join((response.text or '').split())
@@ -107,10 +107,10 @@ def answer_excerpt(response, length=300):
 def no_json_message(response):
     """
     The error of an answer that is no JSON: the request never reached the
-    Table API — a wrong instance address, a path already in the address,
+    Table API, a wrong instance address, a path already in the address,
     or something in front of the instance answering instead.
     """
-    return (f"{response.status_code} from {response.url} — the answer is no JSON, "
+    return (f"{response.status_code} from {response.url}: the answer is no JSON, "
             f"so nothing answers the Table API under this path. Check the address "
             f"and the API path of the account: a plain instance uses "
             f"https://instance.service-now.com with /api/now, a gateway in front "
@@ -364,7 +364,7 @@ def parse_inventorize_tables(value):
     [(table, matcher)].
 
     Written as `table:matcher` pairs, comma separated. The matcher is
-    either the field of the record that names its host, or `rel` — then
+    either the field of the record that names its host, or `rel`, then
     the host is looked up in the relationship table, which is how
     ServiceNow links a CI that carries no reference of its own:
 
@@ -410,7 +410,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         ...}`` dicts (e.g. when display values are off). Fold those down to
         the display value / value so labels stay simple key=value pairs.
 
-        The import drops the fields a record leaves empty — an empty
+        The import drops the fields a record leaves empty, an empty
         label has nothing to export. A query keeps them: seeing that a
         field exists but is empty on this record is exactly what answers
         why the hostname field or a query finds nothing.
@@ -483,7 +483,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         if response.status_code >= 400 or not token:
             raise AuthError(
                 f"{response.status_code} from {url}: no OAuth token for client "
-                f"{form['client_id']} — check client id and secret, the OAuth Application "
+                f"{form['client_id']}. Check client id and secret, the OAuth Application "
                 f"User of the client and the system property "
                 f"glide.oauth.inbound.client.credential.grant_type.enabled. "
                 f"Answer: {answer_excerpt(response)}")
@@ -497,7 +497,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         timeouts of the account apply. Returns the response of a success.
 
         A refused OAuth token is renewed once, then a 401 raises AuthError.
-        A 429 is repeated after its Retry-After, a 503 only for a GET —
+        A 429 is repeated after its Retry-After, a 503 only for a GET,
         a write may already be done. Any other error raises ServiceNowError.
         """
         renewed = False
@@ -549,7 +549,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
             # The body is the difference between wrong credentials, a
             # locked user and a gateway that answers 401 while throttling
             return AuthError(
-                f"401 from {response.url}: invalid login for ServiceNow — check "
+                f"401 from {response.url}: invalid login for ServiceNow. Check "
                 f"the credentials of the account ({self.auth_type}) and the roles of "
                 f"the user{limits}. Answer: {answer_excerpt(response)}")
         try:
@@ -564,7 +564,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
                     if isinstance(error_payload, dict) else error_payload
         detail = error_payload.get('detail') if isinstance(error_payload, dict) else ''
         return ServiceNowError(f"{response.status_code} from {response.url}{limits}: "
-                               f"{message}{' — ' + detail if detail else ''}")
+                               f"{message}{' (' + detail + ')' if detail else ''}")
 
     def page_size(self):
         """
@@ -586,7 +586,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         """
         Query parameters of one Table API request, built from the
         account. `query`, `fields` and `display` replace the account's own
-        ones — a read of the relationship table narrows itself that way.
+        ones, a read of the relationship table narrows itself that way.
         """
         params = {
             'sysparm_display_value': display or self.config.get('sysparm_display_value',
@@ -609,7 +609,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
     def read_page(self, table, params):
         """
         Records of one Table API request. Raises ServiceNowError with the
-        reason the instance gave when the table could not be read — in
+        reason the instance gave when the table could not be read, in
         debug mode together with the whole request, proxy and headers
         included, since a refusing proxy or gateway rarely says why.
         """
@@ -678,7 +678,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
 
         Two things narrow it, and both are asked of the instance instead
         of read and thrown away here. The relation types of the account,
-        and — the one that decides how long a run takes — the class of
+        and, the one that decides how long a run takes, the class of
         the table being inventorized: a relation with that class on
         neither of its ends can never be looked up, so reading it means
         paging through hundreds of thousands of rows for nothing.
@@ -704,7 +704,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         Both directions are indexed on purpose: whether the syncer's
         host stands in `parent` or in `child` depends on the relation
         type ("Contains" vs "Contained by"), and looking at both sides
-        finds the partner either way — one setting less to get wrong.
+        finds the partner either way, one setting less to get wrong.
         """
         index = {}
         count = 0
@@ -732,7 +732,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         """
         The relationship index of one query, read once per run and then
         kept. Keyed by the query and not by the table so that every
-        table narrowing the same way shares the read — above all the
+        table narrowing the same way shares the read, above all the
         unnarrowed fallback below, which is the expensive one.
         """
         if self._relation_index is None:
@@ -755,7 +755,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         """
         index = self._relations_for(self.relation_query(table))
         if not index and table:
-            print(f"{CC.WARNING} -- {CC.ENDC}No relation matched — reading "
+            print(f"{CC.WARNING} -- {CC.ENDC}No relation matched, reading "
                   f"{RELATION_TABLE} without the class of {table}")
             index = self._relations_for(self.relation_query())
         return index
@@ -769,7 +769,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         knows them under, and by their sys_id.
 
         A relation and a reference field name the CI, while the import
-        may have created the host under a different name — with the
+        may have created the host under a different name, with the
         domain appended, for example. The CI name is on the host as the
         label the import wrote it to, so that label is what identifies
         it: `ldom-s02` finds `ldom-s02.munich-airport.de`. A CI the
@@ -812,7 +812,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
 #   .-- Hosts a record belongs to
     def record_hosts(self, labels, matcher, table=None):
         """
-        The hosts a record of a child table belongs to — none when it
+        The hosts a record of a child table belongs to, none when it
         references nothing, more than one when a relationship puts it on
         several servers.
 
@@ -852,8 +852,8 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         Without it the read narrows itself to the records that reference
         one of this account's hosts, by the sys_ids ServiceNow knows
         them under: a table holds the records of every CI of the
-        instance — the network adapters of every tablet sit in the same
-        table as the ones of the servers — and only the ones pointing at
+        instance, the network adapters of every tablet sit in the same
+        table as the ones of the servers, and only the ones pointing at
         a host can ever be attached to one.
 
         The sys_id is what the reference really holds, so this asks the
@@ -874,7 +874,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
     def _group_record(self, grouped, record, matcher, table):
         """
         Put one record under every host it belongs to. Says whether it
-        found one — a record naming no CI belongs nowhere.
+        found one, a record naming no CI belongs nowhere.
         """
         labels = self.flatten_record(record)
         hosts = self.record_hosts(labels, matcher, table)
@@ -890,7 +890,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         takes a list of queries and not one.
 
         A table of a large instance is read page by page, which takes
-        long enough that the read runs under a spinner — without it a
+        long enough that the read runs under a spinner, without it a
         run looks like it is doing nothing.
         """
         grouped = {}
@@ -938,7 +938,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
             print(f"{CC.OKGREEN} -- {CC.ENDC}Reading {table} with '{queries[0]}'")
         grouped, count, without_host = self._read_table_records(table, matcher, queries)
         if not count and derived:
-            print(f"{CC.WARNING} -- {CC.ENDC}No record matched — reading {table} "
+            print(f"{CC.WARNING} -- {CC.ENDC}No record matched, reading {table} "
                   f"without the sys_ids of the hosts")
             grouped, count, without_host = self._read_table_records(table, matcher, [''])
         print(f"{CC.OKGREEN} -- {CC.ENDC}{count} record(s) read from {table}")
@@ -956,7 +956,7 @@ class SyncServiceNow(Plugin):  # pylint: disable=too-many-public-methods
         The groups whose host the Syncer really has.
 
         An inventorized table holds the records of every CI of the
-        instance, not only of the imported ones — the network adapters
+        instance, not only of the imported ones, the network adapters
         of every phone sit in the same table as the ones of the servers.
         Asking once which of the named CIs are hosts drops the rest here
         instead of doing a database query and a line of output for each

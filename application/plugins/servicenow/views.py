@@ -56,7 +56,7 @@ class ServiceNowQueryView(BaseView):
     with the account's own connection, query and field list. It is the way
     to find out whether the login works, which fields a record really has,
     and which of them carries the name the objects should be imported
-    under — before any of it goes into the account.
+    under, before any of it goes into the account.
     """
 
     def is_accessible(self):
@@ -109,7 +109,7 @@ class ServiceNowQueryView(BaseView):
         try:
             # Taken literally, not filled in from the account: an empty
             # query is what asks for every record of the table, and an
-            # empty field list is what asks for every field of a record —
+            # empty field list is what asks for every field of a record,
             # which is what a query is used for. The form offers the
             # settings of the account to start from.
             syncer.config['api_path'] = form['api_path']

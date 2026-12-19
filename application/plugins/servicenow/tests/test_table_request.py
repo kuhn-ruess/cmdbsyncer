@@ -214,7 +214,7 @@ class TestReadPage(unittest.TestCase):
         self.assertIn('Retry-After: 60', message)
 
     def test_a_throttling_gateway_answering_401_shows_its_headers(self):
-        # Some gateways throttle with a 401 instead of a 429 — then the
+        # Some gateways throttle with a 401 instead of a 429, then the
         # headers are the only thing that says what really happened
         with self.assertRaises(ServiceNowError) as caught:
             self._read(FakeResponse(status_code=401, text='rate limit exceeded',
@@ -827,7 +827,7 @@ class TestInventorizeData(unittest.TestCase):
 
     def test_the_relations_are_read_before_the_table(self):
         # Both reads run under a spinner, and rich allows only one live
-        # display at a time — so the lazy read may not happen inside the
+        # display at a time, so the lazy read may not happen inside the
         # spinner of the table
         instance = syncer(inventorize_key='snow',
                           inventorize_tables='cmdb_ci_db_instance:rel')
